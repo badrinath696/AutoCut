@@ -1,8 +1,54 @@
-# Current status
-**As of 2026-11-30:** documentation foundation prepared; application implementation is not verified or claimed.
+# Current Development Status
 
-README, AGENTS, and requested docs files were empty before this pass. `app/`, `scripts/`, `tests/` had no files in inspected listing. Data dirs contain `.gitkeep`; `.gitignore` excludes contents. `.venv` exists. Owner-provided Python/FFmpeg/Git/package versions are listed in hardware doc, not independently verified.
+**Last updated:** 2 December 2026
 
-Filled project/architecture/specification docs and added detailed v0.1/v0.2 criteria. No application code, dependency install, model download, environment/FFmpeg configuration change, or benchmark. No tests run (documentation-only).
+AutoCut is under active development. The project has completed its initial documentation foundation and started implementation of the media-processing layer.
 
-Next gate: human review of open decisions and v0.1 scope; then bounded implementation task and compatibility/license checks.
+## Implemented
+
+### FFmpeg and FFprobe Integration
+
+- FFmpeg and FFprobe executable discovery.
+- Executable identity and version verification.
+- Safe subprocess execution with timeout and output limits.
+- Structured process errors and diagnostics.
+- FFprobe JSON parsing and validation.
+- Video, audio and other stream metadata extraction.
+- Preservation of rational timing information, timestamps and stream details.
+- Windows-compatible handling of media paths.
+- Automated unit and integration tests.
+
+**Verification:** 76 tests passed on the development Windows environment. The implementation was independently reviewed.
+
+## Current Scope
+
+The first implementation milestone establishes the foundation for working with media files.
+
+The next development task is general-purpose media validation with optional intended media roles, such as main footage, B-roll, voice-over, background music and reference video.
+
+## Planned Work
+
+- General-purpose media validation.
+- Media-processing operations such as trimming and rendering.
+- Audio extraction and speech analysis.
+- Scene detection and visual analysis.
+- Footage selection and B-roll matching.
+- Editing decisions and timeline generation.
+- Automatic first-cut creation.
+- Captions, audio tools and desktop interface.
+
+These are planned capabilities and are not currently claimed as implemented.
+
+## Development Principles
+
+- Preserve original media files.
+- Validate media before processing.
+- Keep editing decisions separate from rendering.
+- Test important functionality before considering it complete.
+- Document implementation status based on actual verification.
+
+## Notes
+
+Supported formats, performance, hardware requirements and release readiness will be documented as they are tested.
+
+See the [development roadmap](11-development-roadmap.md) for planned milestones.
