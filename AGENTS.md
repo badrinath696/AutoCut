@@ -1,0 +1,11 @@
+# Agent guidance
+- Windows, local-first, Python modular monolith. Preserve decisions in docs/12-architecture-decisions.md.
+- Support 8 GB integrated graphics: sequential heavy tasks, bounded sampling, disk cache, configurable models; no GPU requirement.
+- Read overview, requirements, architecture, relevant modules/data flow and release criteria before implementation. Work in bounded tasks.
+- EDL is independent of FFmpeg construction. Validate model output; never execute model-generated shell text.
+- Preserve source media. Keep outputs/models/cache out of Git unless explicitly required.
+- Do not install/download without an implementation task. Verify Python/Windows compatibility, maintenance, dependencies and licenses.
+- FFmpeg build/codecs affect licensing. Record provenance; review before distribution.
+- Use type hints, explicit time units, rational/integer authoritative timing, structured errors, adapters and deterministic tests.
+- Report exact verification. Probe outputs; exit code alone is insufficient. Never claim unverified behavior.
+- Documentation-only tasks do not change code, environment, models, or FFmpeg config. Mark open decisions.

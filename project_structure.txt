@@ -1,0 +1,30 @@
+﻿AutoCut-Ai
+|-- app/
+|-- data/
+|   |-- input/
+|   |   \-- .gitkeep
+|   \-- models/
+|       \-- .gitkeep
+|-- docs/
+|   |-- versions/
+|   |   |-- v0.1-media-foundation.md
+|   |   \-- v0.2-audio-and-speech.md
+|   |-- 00-project-overview.md
+|   |-- 01-product-requirements.md
+|   |-- 02-system-architecture.md
+|   |-- 03-technology-decisions.md
+|   |-- 04-module-responsibilities.md
+|   |-- 05-data-flow.md
+|   |-- 06-edit-decision-list.md
+|   |-- 07-hardware-compatibility.md
+|   |-- 08-privacy-and-security.md
+|   |-- 09-coding-standards.md
+|   |-- 10-testing-strategy.md
+|   |-- 11-development-roadmap.md
+|   |-- 12-architecture-decisions.md
+|   \-- current-status.md
+|-- scripts/
+|-- tests/
+|-- .gitignore
+|-- AGENTS.md
+\-- README.md

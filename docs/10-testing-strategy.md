@@ -1,0 +1,8 @@
+# Testing strategy
+Testing is mandatory; no implemented suite is claimed today.
+
+Unit: timestamp conversion, parsing, scoring constraints, EDL rules, cache keys, paths. Integration: probe/extract/scene/ASR adapters, persistence, renderer using small licensed fixtures. AI-output validation: malformed references/ranges, low confidence, missing evidence and inconsistent segmentation; unchecked output never renders. End-to-end: ingest → analyze → plan → validate → render → QC → adjustment/rerender. Performance/resource: time/memory/disk/cancel on named machine/media. Compatibility: Windows, CPU/GPU profiles, packaging, codecs, missing tools/models.
+
+Fixtures include multiple resolutions/rates, portrait/landscape, no audio, VFR, very short clips, long VO, mixed codecs/containers, silence/no speech, corrupt/truncated, missing asset, duplicates, known-good renders. Track rights; large media may stay outside Git.
+
+Exit code alone is insufficient. Probe streams/codecs/dimensions/rate/timebase/duration/timestamps/audio/sync and profile; verify expected content/coverage with deterministic markers where feasible. Record tool version and safe diagnostics. Default tests need no model download. Benchmark claims state hardware/settings/fixtures.
