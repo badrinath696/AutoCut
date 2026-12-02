@@ -9,3 +9,23 @@
 - Use type hints, explicit time units, rational/integer authoritative timing, structured errors, adapters and deterministic tests.
 - Report exact verification. Probe outputs; exit code alone is insufficient. Never claim unverified behavior.
 - Documentation-only tasks do not change code, environment, models, or FFmpeg config. Mark open decisions.
+  
+## Documentation Writing Style
+
+Write all project documentation in clear, natural and human-sounding English.
+
+- Use simple, normal English when explaining the project, its goals, features, workflows, setup and usage.
+- Use technical terminology when the topic requires it. Do not avoid important technical terms just to make the writing simpler.
+- When introducing a technical concept, explain its meaning, internal working or purpose at the level needed to understand that part of the project.
+- Do not add technical explanations where they provide no value.
+- Prefer direct sentences and practical explanations over complicated vocabulary.
+- Avoid generic AI-generated writing, marketing language, unnecessary jargon, repetitive explanations and exaggerated claims.
+- Write as a developer documenting a real project they understand and are building.
+- Explain what a component actually does, why it exists and how it interacts with other components.
+- Keep documentation consistent with the actual code and accepted architecture decisions.
+- Clearly distinguish implemented, tested, in-progress, planned and undecided functionality.
+- Never invent implementation details, test results, performance claims or product capabilities.
+- Update related documentation when an implementation changes an existing decision, workflow or interface.
+- Keep explanations detailed enough to be useful, but do not make them complicated just to sound technical.
+
+The goal is documentation that a developer can understand, trust and maintain—not documentation that merely sounds impressive.
