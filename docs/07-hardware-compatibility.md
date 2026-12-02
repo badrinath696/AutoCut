@@ -1,12 +1,56 @@
-# Hardware compatibility
-Owner-provided setup: Windows 11, Dell Vostro 3420, i3-1115G4, 8 GB RAM, Intel UHD, ~34 GB free C: at setup, Python 3.14.3, Git 2.52, FFmpeg/FFprobe 9.1. `.venv` exists; NumPy/Pydantic/Pytest reportedly installed. Not benchmarked/independently verified here.
+# Hardware Compatibility
 
-No GPU requirement. Use CPU options, sequential heavy stages on constrained profile, bounded workers/frame batches, configurable model/sampling, disk cache and no whole-video RAM. Detect hardware/capability and permit override. Model downloads must be explicit with source/size/license. Provide cache location/cleanup; never silently delete deliverables.
+## Compatibility Goals
 
-| Policy profile (not measured spec) | System | Policy |
+AutoCut is intended to support a range of Windows desktop systems, including systems without a dedicated graphics card.
+
+The application should not require a GPU for its basic media-processing functionality.
+
+AI-assisted features should consider the available CPU, memory and graphics capabilities before selecting models or starting resource-intensive operations.
+
+## Resource Management
+
+The application should:
+
+- Support CPU-based processing where possible.
+- Avoid loading entire videos into memory.
+- Process video frames in controlled batches.
+- Limit concurrent resource-intensive operations.
+- Allow configurable model selection and processing settings.
+- Use disk caching where appropriate.
+- Provide visibility into storage and processing requirements.
+- Avoid downloading large models without user approval.
+- Preserve original media and completed exports during cache cleanup.
+
+## Hardware Profiles
+
+The following are development policy profiles, not verified minimum system requirements.
+
+| Profile | Example hardware | Processing approach |
 |---|---|---|
-| Constrained | 8 GB CPU/iGPU | smaller/quantized models, serial heavy stages, conservative sampling |
-| Standard | 16 GB, stronger CPU/modest GPU | optional larger models, bounded parallel decode |
-| Accelerated | 32 GB + supported GPU | accelerate only when detected/memory allows |
+| Constrained | 8 GB RAM, CPU or integrated graphics | Smaller models, sequential processing and limited frame sampling |
+| Standard | 16 GB RAM, stronger CPU or modest GPU | More processing flexibility and optional parallel decoding |
+| Accelerated | 32 GB RAM and supported dedicated GPU | Optional hardware acceleration and larger models where supported |
 
-Set minimum specs only after tests. Matrix: CPU-only, integrated/dedicated GPU when supported, low disk/memory, missing tool/model, mixed formats. Performance reports state machine/settings/fixtures.
+Actual model compatibility and performance will depend on the software, model, video resolution and available resources.
+
+## Compatibility Testing
+
+Testing should cover:
+
+- CPU-only systems.
+- Integrated graphics systems.
+- Supported dedicated GPUs.
+- Limited available memory.
+- Low disk space.
+- Missing media tools or AI models.
+- Different video resolutions, frame rates and codecs.
+- Long videos and resource-intensive operations.
+
+## System Requirements
+
+Minimum and recommended system requirements have not yet been established.
+
+They will be documented only after testing representative workflows on different hardware configurations.
+
+Performance claims must include the tested hardware, software versions, media characteristics and processing settings.
