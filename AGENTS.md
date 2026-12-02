@@ -1,4 +1,6 @@
+
 # Agent guidance
+
 - Windows, local-first, Python modular monolith. Preserve decisions in docs/12-architecture-decisions.md.
 - Support 8 GB integrated graphics: sequential heavy tasks, bounded sampling, disk cache, configurable models; no GPU requirement.
 - Read overview, requirements, architecture, relevant modules/data flow and release criteria before implementation. Work in bounded tasks.
@@ -9,23 +11,22 @@
 - Use type hints, explicit time units, rational/integer authoritative timing, structured errors, adapters and deterministic tests.
 - Report exact verification. Probe outputs; exit code alone is insufficient. Never claim unverified behavior.
 - Documentation-only tasks do not change code, environment, models, or FFmpeg config. Mark open decisions.
-  
+
 ## Documentation Writing Style
 
-Write all project documentation in clear, natural and human-sounding English.
-
-- Use simple, normal English when explaining the project, its goals, features, workflows, setup and usage.
-- Use technical terminology when the topic requires it. Do not avoid important technical terms just to make the writing simpler.
-- When introducing a technical concept, explain its meaning, internal working or purpose at the level needed to understand that part of the project.
-- Do not add technical explanations where they provide no value.
+- Write project documentation in clear, natural, human-sounding English.
+- Use simple, normal English for project descriptions, goals, features, workflows, setup instructions and general explanations.
+- Use technical terminology when the subject requires it. Do not avoid important technical terms just to simplify the writing.
+- Explain technical concepts when understanding them is necessary. Include their purpose, internal working, or interaction with other components where relevant.
+- Do not add unnecessary technical explanations to ordinary sections.
 - Prefer direct sentences and practical explanations over complicated vocabulary.
 - Avoid generic AI-generated writing, marketing language, unnecessary jargon, repetitive explanations and exaggerated claims.
-- Write as a developer documenting a real project they understand and are building.
-- Explain what a component actually does, why it exists and how it interacts with other components.
-- Keep documentation consistent with the actual code and accepted architecture decisions.
+- Write like a developer documenting a real project they understand and are building.
+- Explain what a component does, why it exists, and how it interacts with other components.
 - Clearly distinguish implemented, tested, in-progress, planned and undecided functionality.
 - Never invent implementation details, test results, performance claims or product capabilities.
-- Update related documentation when an implementation changes an existing decision, workflow or interface.
-- Keep explanations detailed enough to be useful, but do not make them complicated just to sound technical.
+- Keep documentation consistent with the actual code and accepted architecture decisions.
+- Update related documentation when implementation changes an existing decision, workflow or interface.
+- Keep explanations detailed enough to be useful without making them unnecessarily complicated.
 
-The goal is documentation that a developer can understand, trust and maintain—not documentation that merely sounds impressive.
+The goal is documentation that a developer can understand, trust and maintain, not documentation that merely sounds impressive.
