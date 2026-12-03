@@ -2,7 +2,7 @@
 
 **Last updated:** 2 December 2026
 
-AutoCut is under active development. The project has completed its initial documentation foundation and started implementation of the media-processing layer.
+AutoCut is under active development. The project has completed its initial documentation foundation and implemented the initial media-tool and individual media-validation layers.
 
 ## Implemented
 
@@ -18,17 +18,23 @@ AutoCut is under active development. The project has completed its initial docum
 - Windows-compatible handling of media paths.
 - Automated unit and integration tests.
 
-**Verification:** 76 tests passed on the development Windows environment. The implementation was independently reviewed.
+### Media Validation
+
+- Optional per-file roles: `MAIN_FOOTAGE`, `BROLL`, `REFERENCE_VIDEO`, `VOICEOVER` and `BACKGROUND_MUSIC`.
+- General validation accepts audio-only or actual-video-only files. Video roles require an actual video stream; audio roles require an audio stream. Attached pictures do not satisfy a video requirement, and missing optional streams are accepted.
+- Checks missing, non-regular, empty and unreadable files before probing.
+- Reuses the FFprobe inspection adapter and returns structured validation errors and warnings. Confirmed media rejection becomes a validation error; infrastructure failures propagate through `MediaToolError`.
+- Unknown optional metadata produces warnings rather than automatic rejection. Result paths are absolute.
+- Validation is based on metadata and file readability; it does not decode the whole file or perform a full corruption scan. Editing-operation requirements remain separate.
+
+**Verification:** `.venv\Scripts\python.exe -m pytest -ra` — 131 passed, 0 failed, 0 skipped on the development Windows environment.
 
 ## Current Scope
 
-The first implementation milestone establishes the foundation for working with media files.
-
-The next development task is general-purpose media validation with optional intended media roles, such as main footage, B-roll, voice-over, background music and reference video.
+The media-tool foundation and individual-file validation are implemented. The broader ingestion workflow and editing operations remain future work.
 
 ## Planned Work
 
-- General-purpose media validation.
 - Media-processing operations such as trimming and rendering.
 - Audio extraction and speech analysis.
 - Scene detection and visual analysis.

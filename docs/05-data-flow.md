@@ -1,4 +1,20 @@
 # Data flow
+
+## Individual media validation (implemented)
+
+1. Receive a `MediaValidationRequest` containing a path and an optional role.
+2. Normalize the input path to an absolute path.
+3. Check that the file exists, is a regular file, is non-empty and can be opened for reading.
+4. Inspect the file through the existing FFprobe inspection adapter.
+5. Classify actual video and audio streams. Attached pictures are not actual video streams.
+6. Apply the optional role requirements. Without a role, either an audio stream or an actual video stream is sufficient. Video roles require actual video; audio roles require audio. Missing optional streams are accepted.
+7. Add warnings for unknown optional metadata on streams that are present. These warnings do not make the result invalid.
+8. Return a `MediaValidationResult` with an absolute path, metadata when inspection succeeded, and structured errors and warnings.
+
+Confirmed media rejection is returned as a validation error. FFprobe availability, timeout, invalid output and other infrastructure failures propagate through `MediaToolError`. This is per-file, metadata-based validation; it does not fully decode or scan media for corruption. Editing-operation requirements are checked separately by the later EDL/operation validation stage.
+
+## Broader planned project flow
+
 1. Create project and classify raw footage, B-roll, narration, optional reference.
 2. Ingestion validates streams and assigns IDs; source remains unchanged.
 3. Audio extraction/ASR creates timestamped transcript; pause analysis is separate.

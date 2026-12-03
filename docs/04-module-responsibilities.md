@@ -4,7 +4,7 @@ Logical roles, not a requirement for 21 packages.
 |---|---|---|
 | Core/config | settings, IDs, errors, logging | no workflows |
 | Project | lifecycle, references, persistence interface | no decoding |
-| Ingestion/metadata | validation, FFprobe, streams | never mutate originals |
+| Ingestion/metadata | file checks, optional media-role validation, FFprobe metadata | never mutate originals |
 | Audio/transcription | extraction/ASR adapters, transcript | no shot choices |
 | Scene/frame | boundaries, bounded sampling | no unsupported narrative claims |
 | Visual catalogue | descriptors, retrieval, duplicates | no deleting footage |
@@ -19,3 +19,5 @@ Logical roles, not a requirement for 21 packages.
 | UI/orchestration | user actions, progress, review loop | no duplicated domain logic |
 
 Use typed contracts and versioned persisted schemas. Analysis records source IDs, time ranges, tool/model, confidence where available. Adapters expose capabilities/errors; tasks report progress/cancel. Avoid cycles/global mutable state.
+
+Individual-file validation accepts an optional role: main footage, B-roll, reference video, voice-over or background music. With no role, audio-only and actual-video-only files are both accepted. Video roles require an actual video stream; audio roles require an audio stream. Attached pictures do not count as actual video, and missing optional streams do not cause rejection. Basic file checks cover missing, non-regular, empty and unreadable paths. Validation reuses the FFprobe inspection adapter; unknown optional metadata produces warnings. Confirmed FFprobe media rejection becomes a structured validation error, while inspection and tool infrastructure failures propagate as `MediaToolError`. Result paths are absolute. This validation uses metadata and basic file readability; it does not decode the entire file or perform a full corruption scan. Editing-operation requirements remain separate from individual-file validation.
