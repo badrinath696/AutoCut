@@ -2,54 +2,58 @@
 
 ## What is AutoCut?
 
-AutoCut is a video editing application designed to turn raw footage into an editable first draft with the help of AI.
+AutoCut is an AI-first video editing application that aims to turn existing raw footage into an editable first draft. Its initial focus is interviews, podcasts and talking-head videos. Automatic editing is the primary workflow; users review and refine the generated draft.
 
-Users can provide main footage, B-roll, voice-over, background music and an optional reference video. AutoCut analyses the available material and helps create an initial edit based on the content, narration and visual context.
+Users provide main footage and may add optional B-roll, voice-over, music, images and other supporting media. A reference video is optional. Source footage and reference material are analyzed separately.
 
-The generated edit is not a final, unchangeable video. Users should be able to review the result and make adjustments before exporting.
+## Product direction
 
-## Main Goals
+- Initial content: interviews, podcasts and talking-head footage.
+- Primary workflow: automatic first draft followed by user review and refinement.
+- Reference-guided editing: a core capability that works with an optional reference input.
+- Processing: local-first hybrid; cloud is optional and not required for core functionality.
+- Platform: Windows desktop first.
+- Eddie AI is the primary AI-editing workflow reference. CapCut, DaVinci Resolve and Premiere Pro are selective UX and technical references, not feature-parity targets.
+- AutoCut is a focused AI editor, not a complete professional NLE.
 
-- Reduce the time spent manually selecting and arranging clips.
-- Match relevant footage with different parts of the narration.
+## Inputs
+
+1. Main footage: source material to be edited.
+2. Supporting assets (optional): B-roll, voice-over, music, images and other user-provided media.
+3. Reference video (optional): editing-style guidance, analyzed separately. Its scenes, audio and content are not output assets unless separately imported.
+4. Editing instructions (optional): target duration, intended structure, preferences and constraints.
+
+## Main goals
+
+- Reduce time spent manually selecting and arranging clips.
+- Match relevant footage with parts of the narration.
 - Use B-roll where it improves the story.
 - Create a coherent first cut with suitable pacing.
 - Generate and edit subtitles.
 - Improve audio and manage background music.
-- Use reference videos to understand editing styles.
-- Allow users to refine the generated timeline and editing decisions.
+- Let users refine the generated timeline and editing decisions.
 
-AutoCut is not intended to be a complete replacement for professional video editing software. Its main focus is automating the initial editing process while keeping the result editable.
+AutoCut is not intended to replace professional editing software. Its initial focus is automating the first draft while keeping the result editable and reviewable.
 
-## How It Works
+## Planned workflow
 
-The planned workflow is:
+1. Import interview footage and optional supporting assets or reference material.
+2. Validate and inspect the assets without modifying originals.
+3. Analyze source speech, scenes, speakers and visual content.
+4. Analyze an optional reference separately and create a structured Reference Editing Profile with observations and confidence.
+5. Select useful content and match suitable shots or B-roll.
+6. Generate explainable editing decisions and a versioned EDL.
+7. Validate, preview, review and refine the timeline.
+8. Render and independently inspect the output.
 
-1. Import footage, B-roll, narration and optional reference material.
-2. Inspect and validate the imported media.
-3. Analyse audio, speech, scenes and visual content.
-4. Identify narration segments and relevant visual material.
-5. Select and arrange suitable clips.
-6. Generate an editable timeline.
-7. Render a reviewable first draft.
-8. Allow users to adjust the edit and export the result.
+This workflow describes the product direction; it does not claim those analysis and editing capabilities are implemented. See [Current Status](current-status.md) for implementation status.
 
-## Development Approach
+## Development approach
 
-AutoCut is being developed as a Python application using established media-processing tools and open-source components.
+AutoCut is being developed as a Python application using established media-processing tools and open-source components. Traditional algorithms, speech and vision models, and editing rules are intended to work together to analyze media and propose editing decisions.
 
-Traditional algorithms, speech and vision models, and editing rules will work together to analyse media and propose editing decisions.
+Editing decisions remain separate from video rendering so a proposed edit can be reviewed and changed before export. Original media files must remain untouched during editing.
 
-The application will keep editing decisions separate from video rendering so that generated edits can be reviewed and modified before export.
+## Scope boundaries
 
-The original media files must remain untouched during editing.
-
-## Project Scope
-
-The initial development focuses on reliable media handling, audio and speech analysis, scene detection, editing decisions, timeline generation and video rendering.
-
-Advanced capabilities such as object removal, video upscaling, dubbing and complex visual effects may be considered in later versions.
-
-## Development Status
-
-AutoCut is under active development. Implemented functionality and remaining work are documented in [Current Status](current-status.md).
+Advanced color grading, compositing, object removal, upscaling, dubbing and complex motion graphics are future possibilities, not initial requirements. AutoCut does not target feature parity with professional editing software.

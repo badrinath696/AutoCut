@@ -1,5 +1,5 @@
 # Coding standards
-Applies when implementation begins, not a claim that code exists.
+These standards apply to maintained and new implementation code. They do not imply that every capability described in the project documents has been implemented.
 - Type public interfaces and external/persisted schemas.
 - Name units (`*_frame`, `*_pts`, `*_samples`, `*_seconds`); use integer/rational authoritative timing.
 - Keep domain independent of UI, FFmpeg strings, and model SDKs; put I/O behind adapters.

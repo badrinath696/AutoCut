@@ -1,60 +1,60 @@
 # Current Development Status
 
-**Last updated:** 2 December 2026
+**Last updated:** 3 December 2026
 
-AutoCut is under active development. The project has completed its initial documentation foundation and implemented the initial media-tool and individual media-validation layers.
+AutoCut is under active development. The initial documentation foundation, media-tool integration and individual media-validation layer are implemented. Product direction is defined around automatic interview editing with optional reference-guided editing.
 
 ## Implemented
 
-### FFmpeg and FFprobe Integration
+### FFmpeg and FFprobe
 
-- FFmpeg and FFprobe executable discovery.
-- Executable identity and version verification.
-- Safe subprocess execution with timeout and output limits.
+- Executable discovery, identity and version verification.
+- Safe subprocess execution with timeouts and output limits.
 - Structured process errors and diagnostics.
-- FFprobe JSON parsing and validation.
-- Video, audio and other stream metadata extraction.
-- Preservation of rational timing information, timestamps and stream details.
-- Windows-compatible handling of media paths.
+- FFprobe JSON parsing and video, audio and other stream metadata.
+- Rational timing, timestamps, stream details and Windows path handling.
 - Automated unit and integration tests.
 
-### Media Validation
+### Media validation
 
-- Optional per-file roles: `MAIN_FOOTAGE`, `BROLL`, `REFERENCE_VIDEO`, `VOICEOVER` and `BACKGROUND_MUSIC`.
-- General validation accepts audio-only or actual-video-only files. Video roles require an actual video stream; audio roles require an audio stream. Attached pictures do not satisfy a video requirement, and missing optional streams are accepted.
-- Checks missing, non-regular, empty and unreadable files before probing.
-- Reuses the FFprobe inspection adapter and returns structured validation errors and warnings. Confirmed media rejection becomes a validation error; infrastructure failures propagate through `MediaToolError`.
-- Unknown optional metadata produces warnings rather than automatic rejection. Result paths are absolute.
-- Validation is based on metadata and file readability; it does not decode the whole file or perform a full corruption scan. Editing-operation requirements remain separate.
+- Optional roles: `MAIN_FOOTAGE`, `BROLL`, `REFERENCE_VIDEO`, `VOICEOVER` and `BACKGROUND_MUSIC`.
+- General validation accepts audio-only or actual-video-only files. Video roles require actual video; audio roles require audio. Attached pictures do not satisfy video requirements.
+- Missing, non-regular, empty and unreadable files are checked before probing.
+- Structured errors and warnings; confirmed media rejection becomes a validation error, while infrastructure failures propagate through `MediaToolError`.
+- Unknown optional metadata produces warnings. Result paths are absolute.
+- Validation uses metadata and basic readability; it does not decode the whole file or perform a full corruption scan. Editing-operation requirements remain separate.
 
-**Verification:** `.venv\Scripts\python.exe -m pytest -ra` — 131 passed, 0 failed, 0 skipped on the development Windows environment.
+**Recorded verification:** `.venv\Scripts\python.exe -m pytest -ra` — 131 passed, 0 failed, 0 skipped in the Windows development environment. This is the recorded implementation result, not a test run performed by this documentation update.
 
-## Current Scope
+## Accepted product direction
 
-The media-tool foundation and individual-file validation are implemented. The broader ingestion workflow and editing operations remain future work.
+- Interviews, podcasts and talking-head footage first.
+- Automatic first draft, then user review and manual refinement.
+- Reference video is optional input, but reference-guided editing is a core capability.
+- Analyze reference separately and use a structured Reference Editing Profile.
+- Local-first hybrid; cloud is optional and not mandatory.
+- Windows desktop first.
+- Focused AI editor with essential manual correction, not full professional-editor parity.
 
-## Planned Work
+## Planned work
 
-- Media-processing operations such as trimming and rendering.
-- Audio extraction and speech analysis.
-- Scene detection and visual analysis.
-- Footage selection and B-roll matching.
-- Editing decisions and timeline generation.
-- Automatic first-cut creation.
-- Captions, audio tools and desktop interface.
+### Remaining v0.1 media operations
 
-These are planned capabilities and are not currently claimed as implemented.
+- Trimming with the specified range validation and accurate re-encode versus keyframe stream-copy behavior.
+- Concatenation of ordered compatible clips; incompatible clips must be rejected or normalized only through an explicit profile.
+- Basic rendering with explicit options and audio policy.
+- Independent output quality control (QC) against expected streams and output properties.
 
-## Development Principles
+These v0.1 operations are not implemented yet.
 
-- Preserve original media files.
-- Validate media before processing.
-- Keep editing decisions separate from rendering.
-- Test important functionality before considering it complete.
-- Document implementation status based on actual verification.
+### Later milestones
 
-## Notes
+- Audio extraction, ASR, timestamped transcripts and pause observations.
+- Scene/frame analysis and visual catalogue.
+- Interview content understanding, speaker observations where supported, highlight selection and explainable evidence.
+- Reference analysis and Reference Editing Profile.
+- Editing intelligence, EDL validation and automatic interview rough-cut generation.
+- Reference-guided editing and B-roll matching/placement.
+- Editable timeline, timeline preview, captions, basic audio/music and Windows desktop UI, followed by full timeline rendering and QC integration.
 
-Supported formats, performance, hardware requirements and release readiness will be documented as they are tested.
-
-See the [development roadmap](11-development-roadmap.md) for planned milestones.
+Items under Planned work are plans, not implementation claims. Preserve original media, keep editing decisions separate from rendering, and document status only with verification evidence.

@@ -1,51 +1,41 @@
 # AutoCut
 
-AutoCut is a video editing application that helps turn raw footage into a finished first cut.
+AutoCut is an AI-first video editor focused initially on interviews, podcasts and talking-head footage. It aims to turn existing raw footage into an editable first draft that users can review and refine.
 
-The idea is simple: add your main footage, B-roll, voice-over and an optional reference video. AutoCut analyses the material and creates an initial edit that you can review and refine instead of arranging every clip manually.
+Users provide main footage and may add optional supporting assets such as B-roll, voice-over, music and images. A reference video is also optional. AutoCut analyzes source footage and reference material separately; reference content is not used as source footage unless it is separately imported.
 
-## What AutoCut aims to do
+## Product direction
 
-- Select relevant shots from the available footage.
-- Find suitable B-roll for different parts of the narration.
-- Arrange clips based on the content and pacing of the video.
-- Create automatic cuts and transitions.
-- Generate subtitles from speech.
-- Improve audio and manage background music.
-- Use a reference video to understand its editing style.
-- Let users adjust the timeline, clips, captions and audio after the first draft.
+- Automatic first-draft generation is the primary workflow, followed by user review and refinement.
+- Interviews, podcasts and talking-head footage are the initial target.
+- Reference-guided editing is a core capability, but a reference video is optional.
+- Processing is local-first hybrid. Cloud processing may be added as an optional, disclosed and consent-based service, but is not required for core functionality.
+- Windows desktop is the first platform.
+- Eddie AI is the primary AI-editing workflow reference. CapCut, DaVinci Resolve and Premiere Pro are selective UX and technical references, not feature-parity targets.
+- AutoCut is a focused AI editor, not a complete professional NLE clone.
 
-The goal is not to replace manual editing. It is to reduce the repetitive work involved in creating the first cut while keeping the final editing decisions in the user's hands.
+## Planned workflow
 
-## How it works
+1. Import interview footage and optional supporting assets.
+2. Optionally import a reference video and optionally provide editing instructions.
+3. Validate and inspect assets without modifying originals.
+4. Analyze source speech, scenes, speakers and visual content.
+5. Analyze the reference separately and create a versioned Reference Editing Profile.
+6. Combine source evidence, instructions and the optional reference profile to guide explainable editing decisions.
+7. Generate and validate a versioned, editable EDL/timeline.
+8. Preview, refine, render and independently inspect the output.
 
-AutoCut is being developed in Python. It uses FFmpeg for media processing and is designed to combine traditional algorithms, speech and vision models, and editing rules to make editing decisions.
+This is the planned product workflow. See [Current Development Status](docs/current-status.md) for implemented functionality.
 
-The editing decisions are kept separate from the actual video rendering. This allows an edit to be reviewed and changed before the final video is generated.
+## Implementation approach
 
-## Current development status
+AutoCut is being developed in Python as a modular monolith and uses FFmpeg for media processing. Editing decisions are kept separate from rendering so proposed edits can be reviewed and changed before export. Original media files must remain untouched.
 
-AutoCut is under active development.
+## Current status
 
-**Implemented**
-- FFmpeg and FFprobe discovery and version checks.
-- Media process execution with error handling and resource limits.
-- Media metadata extraction and parsing.
-- Automated tests for the media tools integration.
+Implemented: FFmpeg/FFprobe discovery and version checks, safe media process execution, metadata extraction/parsing, optional per-file media-role validation and associated tests.
 
-**In progress**
-- General-purpose media validation.
-- Core media-processing operations.
-
-**Planned**
-- Audio and speech analysis.
-- Scene detection and visual analysis.
-- Automatic shot selection and B-roll matching.
-- Editing timeline and decision generation.
-- Automatic first-cut creation.
-- Captions, audio tools and a desktop interface.
-
-These features are planned capabilities, not claims that they are already available.
+Planned: audio extraction/transcription, scene and visual analysis, interview content understanding, reference analysis/profile, editing decisions/EDL, automatic rough cuts, B-roll matching, captions, audio tools and desktop UI. Planned features are not implementation claims.
 
 ## Project structure
 
@@ -61,11 +51,12 @@ These features are planned capabilities, not claims that they are already availa
 - [Product requirements](docs/01-product-requirements.md)
 - [System architecture](docs/02-system-architecture.md)
 - [Technology decisions](docs/03-technology-decisions.md)
+- [Module responsibilities](docs/04-module-responsibilities.md)
+- [Data flow](docs/05-data-flow.md)
 - [Development roadmap](docs/11-development-roadmap.md)
+- [Architecture decisions](docs/12-architecture-decisions.md)
 - [Current development status](docs/current-status.md)
 
 ## Note
 
-AutoCut is still being developed. Features, supported formats, system requirements and performance will be documented as they are implemented and tested.
-
-The project license has not yet been selected.
+AutoCut is still being developed. Supported formats, system requirements and performance will be documented as they are implemented and tested. The project license has not yet been selected.

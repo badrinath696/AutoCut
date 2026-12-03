@@ -1,5 +1,5 @@
 # Testing strategy
-Testing is mandatory; no implemented suite is claimed today.
+Testing is mandatory. The existing suite covers media-tool integration and media validation; the broader test activities below are targets unless identified as implemented in [Current Development Status](current-status.md).
 
 Unit: timestamp conversion, parsing, scoring constraints, EDL rules, cache keys, paths. Integration: probe/extract/scene/ASR adapters, persistence, renderer using small licensed fixtures. AI-output validation: malformed references/ranges, low confidence, missing evidence and inconsistent segmentation; unchecked output never renders. End-to-end: ingest → analyze → plan → validate → render → QC → adjustment/rerender. Performance/resource: time/memory/disk/cancel on named machine/media. Compatibility: Windows, CPU/GPU profiles, packaging, codecs, missing tools/models.
 
