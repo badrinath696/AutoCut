@@ -56,6 +56,8 @@ class _StreamMetadata(BaseModel):
     duration_ts: int | None = Field(default=None, ge=0)
     start_time_seconds: float | None = Field(default=None, allow_inf_nan=False)
     duration_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    start_time_seconds_exact: RationalValue | None = None
+    duration_seconds_exact: RationalValue | None = None
     time_base: RationalValue
 
 
@@ -68,6 +70,7 @@ class VideoStreamMetadata(_StreamMetadata):
     frame_count: int | None = Field(default=None, ge=0)
     pixel_format: str | None = None
     is_attached_picture: bool = False
+    is_default: bool = False
     rotation_raw_degrees: float | None = Field(default=None, allow_inf_nan=False)
     rotation_clockwise_degrees: float | None = Field(default=None, allow_inf_nan=False)
 
@@ -78,6 +81,7 @@ class AudioStreamMetadata(_StreamMetadata):
     channels: int | None = Field(default=None, gt=0)
     channel_layout: str | None = None
     sample_format: str | None = None
+    is_default: bool = False
 
 
 class OtherStreamMetadata(_StreamMetadata):
@@ -99,6 +103,8 @@ class MediaMetadata(BaseModel):
     format_long_name: str | None = None
     start_time_seconds: float | None = Field(default=None, allow_inf_nan=False)
     duration_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    start_time_seconds_exact: RationalValue | None = None
+    duration_seconds_exact: RationalValue | None = None
     size_bytes: int | None = Field(default=None, ge=0)
     bit_rate_bps: int | None = Field(default=None, ge=0)
     streams: list[MediaStreamMetadata] = Field(min_length=1)

@@ -37,3 +37,7 @@ data/models/*
 # OS
 .DS_Store
 Thumbs.db
+
+# Generated test fixtures
+/tests/test_media/*
+!/tests/test_media/README.md

@@ -1,6 +1,6 @@
 # Current Development Status
 
-**Last updated:** 3 December 2026
+**Last updated:** 4 December 2026
 
 AutoCut is under active development. The initial documentation foundation, media-tool integration and individual media-validation layer are implemented. Product direction is defined around automatic interview editing with optional reference-guided editing.
 
@@ -37,6 +37,10 @@ AutoCut is under active development. The initial documentation foundation, media
 - Focused AI editor with essential manual correction, not full professional-editor parity.
 
 ## Planned work
+
+### v0.1 trim design
+
+The standalone trim design is approved and documented in the [v0.1 media foundation specification](versions/v0.1-media-foundation.md). Implementation has not started. Timeline trimming remains a non-destructive EDL/project change under ADR-011; this approved design covers rendering a separate trimmed output.
 
 ### Remaining v0.1 media operations
 

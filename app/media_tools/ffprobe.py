@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import math
+from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 import os
 import re
 from pathlib import Path
@@ -90,7 +92,7 @@ def inspect_media(
             stderr=result.stderr,
         )
     try:
-        payload = json.loads(result.stdout)
+        payload = json.loads(result.stdout, parse_float=Decimal)
     except (ValueError, TypeError) as exc:
         raise MediaToolError(
             MediaToolErrorCategory.INVALID_OUTPUT,
@@ -172,14 +174,23 @@ def _parse_ffprobe_payload(
             "duration_seconds": _optional_float(
                 raw.get("duration"), path, f"streams[{position}].duration", minimum=0
             ),
+            "start_time_seconds_exact": _optional_decimal_rational(raw.get("start_time"), path, f"streams[{position}].start_time"),
+            "duration_seconds_exact": _optional_decimal_rational(raw.get("duration"), path, f"streams[{position}].duration", non_negative=True),
             "time_base": time_base,
         }
+        disposition = raw.get("disposition", {})
+        if disposition is None:
+            disposition = {}
+        if not isinstance(disposition, dict):
+            raise _invalid_output(path, f"streams[{position}].disposition must be an object")
+        default_value = _optional_int(
+            disposition.get("default"),
+            path,
+            f"streams[{position}].disposition.default",
+            minimum=0,
+        )
+        is_default = bool(default_value)
         if stream_type == "video":
-            disposition = raw.get("disposition", {})
-            if disposition is None:
-                disposition = {}
-            if not isinstance(disposition, dict):
-                raise _invalid_output(path, f"streams[{position}].disposition must be an object")
             attached = _optional_int(
                 disposition.get("attached_pic"),
                 path,
@@ -205,6 +216,7 @@ def _parse_ffprobe_payload(
                     ),
                     pixel_format=_optional_string(raw.get("pix_fmt")),
                     is_attached_picture=bool(attached),
+                    is_default=is_default,
                     rotation_raw_degrees=rotation_raw,
                     rotation_clockwise_degrees=rotation_clockwise,
                 )
@@ -221,6 +233,7 @@ def _parse_ffprobe_payload(
                     ),
                     channel_layout=_optional_string(raw.get("channel_layout")),
                     sample_format=_optional_string(raw.get("sample_fmt")),
+                    is_default=is_default,
                 )
             )
         else:
@@ -236,6 +249,8 @@ def _parse_ffprobe_payload(
         duration_seconds=_optional_float(
             raw_format.get("duration"), path, "format.duration", minimum=0
         ),
+        start_time_seconds_exact=_optional_decimal_rational(raw_format.get("start_time"), path, "format.start_time"),
+        duration_seconds_exact=_optional_decimal_rational(raw_format.get("duration"), path, "format.duration", non_negative=True),
         size_bytes=_optional_int(raw_format.get("size"), path, "format.size", minimum=0),
         bit_rate_bps=_optional_int(
             raw_format.get("bit_rate"), path, "format.bit_rate", minimum=0
@@ -243,6 +258,28 @@ def _parse_ffprobe_payload(
         streams=streams,
         diagnostics=diagnostics,
     )
+
+
+def _optional_decimal_rational(
+    value: Any, path: Path, field: str, *, non_negative: bool = False
+) -> RationalValue | None:
+    """Preserve FFprobe decimal timing without converting through binary float."""
+    if value is None or value == "N/A" or isinstance(value, bool):
+        return None
+    try:
+        decimal = value if isinstance(value, Decimal) else Decimal(str(value))
+        if (
+            not decimal.is_finite()
+            or abs(decimal.as_tuple().exponent) > 100
+            or len(decimal.as_tuple().digits) > 256
+        ):
+            raise _invalid_output(path, f"{field} is non-finite or outside supported decimal precision")
+        if non_negative and decimal < 0:
+            raise _invalid_output(path, f"{field} must not be negative")
+        numerator, denominator = Fraction(decimal).as_integer_ratio()
+        return RationalValue(numerator=numerator, denominator=denominator)
+    except (InvalidOperation, ValueError, OverflowError) as exc:
+        raise _invalid_output(path, f"{field} is not a valid decimal number") from exc
 
 
 def _rotation(raw: dict[str, Any], path: Path, position: int) -> tuple[float | None, float | None]:
