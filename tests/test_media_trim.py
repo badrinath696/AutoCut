@@ -246,7 +246,7 @@ def test_trim_result_strategy_type_excludes_auto() -> None:
         "end_time_us": 1,
         "video_stream_index": 0,
         "output_metadata": output_metadata,
-        "quality_report": {"passed": True},
+        "quality_report": {"passed": True, "checks": {"fixture": True}},
         "processing_duration_seconds": 0.1,
     }
     with pytest.raises(ValidationError):

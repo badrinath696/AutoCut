@@ -15,8 +15,9 @@ from ..models import ToolInfo
 from ..process import MediaToolError, MediaToolErrorCategory
 from .command import TrimCommand, TrimEncodingConfig, build_trim_command
 from .execution import TrimExecutionResult, execute_trim_command
-from .models import TrimRequest, TrimStrategy, normalize_path, paths_identify_same_file
+from .models import TrimQualityReport, TrimRequest, TrimStrategy, normalize_path, paths_identify_same_file
 from .preflight import TrimExecutionPlan, preflight_trim
+from .quality_control import inspect_trim_output
 
 
 class TrimOutputMetadata(BaseModel):
@@ -29,7 +30,7 @@ class TrimOutputMetadata(BaseModel):
 
 
 class TrimWorkflowResult(BaseModel):
-    """Successful trim workflow result; it does not claim media QC."""
+    """Successful trim workflow result including its output QC report."""
 
     source_path: Path
     output_metadata: TrimOutputMetadata
@@ -39,6 +40,7 @@ class TrimWorkflowResult(BaseModel):
     video_stream_index: int = Field(ge=0)
     audio_stream_index: int | None = Field(default=None, ge=0)
     execution: TrimExecutionResult
+    quality_report: TrimQualityReport
     cleanup_warnings: tuple[str, ...] = ()
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -46,6 +48,21 @@ class TrimWorkflowResult(BaseModel):
     @property
     def output_path(self) -> Path:
         return self.output_metadata.path
+
+
+class TrimQualityControlError(MediaToolError):
+    """A rendered trim failed mandatory metadata QC and was not published."""
+
+    quality_report: TrimQualityReport
+
+    def __init__(self, report: TrimQualityReport, *, path: Path) -> None:
+        failed_checks = ", ".join(report.failed_checks)
+        super().__init__(
+            MediaToolErrorCategory.INVALID_OUTPUT,
+            f"Trim output failed mandatory QC checks: {failed_checks}",
+            path=os.fspath(path),
+        )
+        self.quality_report = report
 
 
 def trim_media(
@@ -99,6 +116,18 @@ def trim_media(
         )
         output_stat = _validate_temporary_output(temporary_output)
         output_identity = (output_stat.st_dev, output_stat.st_ino)
+        quality_report = inspect_trim_output(
+            temporary_output,
+            temporary_plan,
+            validated_encoding,
+            tool_info=ffprobe_tool,
+            timeout_seconds=timeout_seconds,
+        )
+        if not quality_report.passed:
+            raise TrimQualityControlError(
+                quality_report,
+                path=temporary_output,
+            )
         _publish_no_replace(temporary_output, destination_path)
         published = True
         if not _is_published_file(temporary_output, destination_path, output_identity):
@@ -119,6 +148,7 @@ def trim_media(
             video_stream_index=plan.video_stream_index,
             audio_stream_index=plan.audio_stream_index,
             execution=execution,
+            quality_report=quality_report,
         )
     except BaseException as original_error:
         cleanup_errors: list[OSError] = []

@@ -11,6 +11,8 @@ from app.media_tools.process import MediaToolError, MediaToolErrorCategory
 from app.media_tools.trim import (
     TrimEncodingConfig,
     TrimExecutionResult,
+    TrimQualityControlError,
+    TrimQualityReport,
     TrimRequest,
     TrimStrategy,
     trim_media,
@@ -117,11 +119,22 @@ def _install_components(
             duration_seconds=1.25,
         )
 
+    def inspect_output(output_path, plan, encoding, *, tool_info, timeout_seconds):
+        event_log.append("qc")
+        assert Path(output_path) == Path(plan.output_path)
+        assert Path(output_path).exists()
+        assert Path(output_path) != destination
+        assert encoding is not None
+        assert tool_info == ffprobe
+        assert timeout_seconds is not None
+        return TrimQualityReport(passed=True, checks={"fixture.mandatory": True})
+
     monkeypatch.setattr(service_module, "discover_tool", discover)
     monkeypatch.setattr(service_module, "preflight_trim", preflight)
     monkeypatch.setattr(preflight_module, "inspect_media", lambda path, **kwargs: _metadata(source))
     monkeypatch.setattr(service_module, "build_trim_command", build)
     monkeypatch.setattr(service_module, "execute_trim_command", execute)
+    monkeypatch.setattr(service_module, "inspect_trim_output", inspect_output)
     return source, destination, tools
 
 
@@ -145,7 +158,7 @@ def test_trim_service_runs_components_in_order_and_publishes_output(
 
     result = trim_media(_request(source, destination), _encoding(), timeout_seconds=77.0)
 
-    assert events == ["discover:ffmpeg", "discover:ffprobe", "preflight", "build", "execute"]
+    assert events == ["discover:ffmpeg", "discover:ffprobe", "preflight", "build", "execute", "qc"]
     assert discovered == [
         ("ffmpeg", None, 77.0),
         ("ffprobe", None, 77.0),
@@ -154,12 +167,250 @@ def test_trim_service_runs_components_in_order_and_publishes_output(
     assert result.output_path == destination.resolve()
     assert result.output_metadata.size_bytes == len(b"rendered video bytes")
     assert result.execution.stderr == "encoded with test double"
+    assert result.quality_report.passed
+    assert result.quality_report.checks == {"fixture.mandatory": True}
     assert result.start_time_us == 200_000
     assert result.end_time_us == 1_200_000
     assert result.video_stream_index == 0
     assert result.audio_stream_index is None
     assert source.read_bytes() == source_before
     assert destination.read_bytes() == b"rendered video bytes"
+    assert not list(tmp_path.glob("autocut-trim-*"))
+
+
+def test_qc_receives_temp_output_and_actual_report_survives_successful_publication(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    events: list[str] = []
+    source, destination, _ = _install_components(monkeypatch, tmp_path, calls=events)
+    report = TrimQualityReport(
+        passed=True,
+        checks={"video.codec": True, "container.compatibility": True},
+        warnings=("metadata-only inspection",),
+        unavailable_checks={"timing.expected_elapsed_duration": "endpoint not proven"},
+    )
+    real_publish = service_module._publish_no_replace
+    observed: list[tuple[Path, Path, object, ToolInfo, float | None]] = []
+
+    def inspect_output(output_path, plan, encoding, *, tool_info, timeout_seconds):
+        events.append("qc")
+        path = Path(output_path)
+        assert path == Path(plan.output_path)
+        assert path.exists() and path != destination
+        observed.append((path, Path(plan.output_path), encoding, tool_info, timeout_seconds))
+        return report
+
+    def publish(output_path: Path, final_path: Path) -> None:
+        events.append("publish")
+        real_publish(output_path, final_path)
+
+    monkeypatch.setattr(service_module, "inspect_trim_output", inspect_output)
+    monkeypatch.setattr(service_module, "_publish_no_replace", publish)
+    result = trim_media(_request(source, destination), _encoding(), timeout_seconds=19.0)
+
+    assert events == ["discover:ffmpeg", "discover:ffprobe", "preflight", "build", "execute", "qc", "publish"]
+    assert len(observed) == 1
+    assert observed[0][0] == observed[0][1]
+    assert observed[0][2] == _encoding()
+    assert observed[0][3].name == "ffprobe"
+    assert observed[0][4] == 19.0
+    assert result.quality_report is report
+    assert result.quality_report.warnings == ("metadata-only inspection",)
+    assert result.quality_report.unavailable_checks["timing.expected_elapsed_duration"] == "endpoint not proven"
+    assert destination.read_bytes() == b"rendered video bytes"
+    assert not list(tmp_path.glob("autocut-trim-*"))
+
+
+def test_failed_qc_preserves_report_and_never_publishes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    source, destination, _ = _install_components(monkeypatch, tmp_path)
+    report = TrimQualityReport(
+        passed=False,
+        checks={"video.codec": False, "video.width": True},
+        warnings=("codec mismatch",),
+        unavailable_checks={"video.vfr_preservation": "no frame sequence"},
+    )
+    monkeypatch.setattr(service_module, "inspect_trim_output", lambda *a, **k: report)
+    monkeypatch.setattr(service_module, "_publish_no_replace", lambda *a, **k: pytest.fail("must not publish"))
+
+    with pytest.raises(TrimQualityControlError, match="video.codec") as raised:
+        trim_media(_request(source, destination), _encoding())
+
+    assert raised.value.category == MediaToolErrorCategory.INVALID_OUTPUT
+    assert raised.value.quality_report is report
+    assert raised.value.quality_report.failed_checks == ("video.codec",)
+    assert raised.value.quality_report.warnings == ("codec mismatch",)
+    assert raised.value.quality_report.unavailable_checks["video.vfr_preservation"] == "no frame sequence"
+    assert not destination.exists()
+    assert not list(tmp_path.glob("autocut-trim-*"))
+    assert source.read_bytes() == b"source stays untouched"
+
+
+def test_qc_inspection_exception_propagates_and_cleans_temp(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    source, destination, _ = _install_components(monkeypatch, tmp_path)
+    failure = MediaToolError(MediaToolErrorCategory.TIMEOUT, "FFprobe timed out")
+    monkeypatch.setattr(
+        service_module,
+        "inspect_trim_output",
+        lambda *a, **k: (_ for _ in ()).throw(failure),
+    )
+    with pytest.raises(MediaToolError) as raised:
+        trim_media(_request(source, destination), _encoding())
+    assert raised.value is failure
+    assert not destination.exists()
+    assert not list(tmp_path.glob("autocut-trim-*"))
+    assert source.read_bytes() == b"source stays untouched"
+
+
+def test_qc_inspection_exception_survives_file_and_directory_cleanup_failures(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    events: list[str] = []
+    source, destination, _ = _install_components(monkeypatch, tmp_path, calls=events)
+    qc_failure = MediaToolError(MediaToolErrorCategory.TIMEOUT, "recognizable QC inspection failure")
+    file_cleanup_failure = OSError("temporary output unlink failed")
+    directory_cleanup_failure = OSError("temporary directory removal failed")
+    cleanup_failures: list[OSError] = []
+    real_unlink = Path.unlink
+    real_rmdir = Path.rmdir
+
+    def inspect_and_fail(output_path, plan, encoding, *, tool_info, timeout_seconds):
+        events.append("qc")
+        temporary_output = Path(output_path)
+        assert temporary_output == Path(plan.output_path)
+        assert temporary_output.is_file()
+        assert temporary_output.stat().st_size > 0
+        raise qc_failure
+
+    def fail_temp_output_unlink(path: Path, *args, **kwargs):
+        if path.name.startswith("render") and path.parent.name.startswith("autocut-trim-"):
+            cleanup_failures.append(file_cleanup_failure)
+            raise file_cleanup_failure
+        return real_unlink(path, *args, **kwargs)
+
+    def fail_temp_directory_removal(path: Path, *args, **kwargs):
+        if path.name.startswith("autocut-trim-"):
+            cleanup_failures.append(directory_cleanup_failure)
+            raise directory_cleanup_failure
+        return real_rmdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(service_module, "inspect_trim_output", inspect_and_fail)
+    monkeypatch.setattr(Path, "unlink", fail_temp_output_unlink)
+    monkeypatch.setattr(Path, "rmdir", fail_temp_directory_removal)
+    try:
+        with pytest.raises(MediaToolError) as raised:
+            trim_media(_request(source, destination), _encoding())
+
+        assert events[-2:] == ["execute", "qc"]
+        assert raised.value is qc_failure
+        assert raised.value is not file_cleanup_failure
+        assert raised.value is not directory_cleanup_failure
+        assert cleanup_failures == [file_cleanup_failure, directory_cleanup_failure]
+        assert len(raised.value.__notes__) == 2
+        assert "temporary output unlink failed" in raised.value.__notes__[0]
+        assert "temporary directory removal failed" in raised.value.__notes__[1]
+        assert not destination.exists()
+    finally:
+        monkeypatch.undo()
+        for temporary_directory in tmp_path.glob("autocut-trim-*"):
+            temporary_output = temporary_directory / "render.MKV"
+            if temporary_output.exists():
+                temporary_output.unlink()
+            temporary_directory.rmdir()
+
+
+def test_control_flow_exception_during_qc_is_preserved_and_cleaned(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    source, destination, _ = _install_components(monkeypatch, tmp_path)
+    interrupt = KeyboardInterrupt()
+    monkeypatch.setattr(
+        service_module,
+        "inspect_trim_output",
+        lambda *a, **k: (_ for _ in ()).throw(interrupt),
+    )
+    with pytest.raises(KeyboardInterrupt) as raised:
+        trim_media(_request(source, destination), _encoding())
+    assert raised.value is interrupt
+    assert not destination.exists()
+    assert not list(tmp_path.glob("autocut-trim-*"))
+
+
+@pytest.mark.parametrize("cleanup_target", ["temporary file", "temporary directory"])
+def test_qc_failure_cleanup_error_keeps_error_and_report(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cleanup_target: str
+) -> None:
+    source, destination, _ = _install_components(monkeypatch, tmp_path)
+    report = TrimQualityReport(passed=False, checks={"video.height": False})
+    monkeypatch.setattr(service_module, "inspect_trim_output", lambda *a, **k: report)
+    real_unlink = Path.unlink
+    real_rmdir = Path.rmdir
+
+    def fail_output_unlink(path: Path, *args, **kwargs):
+        if cleanup_target == "temporary file" and path.name.startswith("render"):
+            raise PermissionError("temporary file cleanup denied")
+        return real_unlink(path, *args, **kwargs)
+
+    def fail_temp_directory_rmdir(path: Path, *args, **kwargs):
+        if cleanup_target == "temporary directory" and path.name.startswith("autocut-trim-"):
+            raise PermissionError("temporary directory cleanup denied")
+        return real_rmdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", fail_output_unlink)
+    monkeypatch.setattr(Path, "rmdir", fail_temp_directory_rmdir)
+    with pytest.raises(TrimQualityControlError) as raised:
+        trim_media(_request(source, destination), _encoding())
+    assert raised.value.quality_report is report
+    assert any(cleanup_target in note for note in raised.value.__notes__)
+    assert not destination.exists()
+    temporary_directories = list(tmp_path.glob("autocut-trim-*"))
+    assert len(temporary_directories) == 1
+    monkeypatch.undo()
+    temporary_output = temporary_directories[0] / "render.MKV"
+    if temporary_output.exists():
+        temporary_output.unlink()
+    temporary_directories[0].rmdir()
+
+
+def test_publication_failure_cleanup_error_preserves_publication_exception(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    source, destination, _ = _install_components(monkeypatch, tmp_path)
+    failure = MediaToolError(MediaToolErrorCategory.PROCESS_FAILED, "publish failed")
+    real_cleanup = service_module._cleanup_temporary_paths
+
+    def cleanup_then_report_failure(output: Path, directory: Path):
+        errors = real_cleanup(output, directory)
+        errors.append(PermissionError("cleanup failed after publication error"))
+        return errors
+
+    monkeypatch.setattr(service_module, "_publish_no_replace", lambda *a, **k: (_ for _ in ()).throw(failure))
+    monkeypatch.setattr(service_module, "_cleanup_temporary_paths", cleanup_then_report_failure)
+    with pytest.raises(MediaToolError) as raised:
+        trim_media(_request(source, destination), _encoding())
+    assert raised.value is failure
+    assert any("cleanup failed after publication error" in note for note in raised.value.__notes__)
+    assert not destination.exists()
+    assert not list(tmp_path.glob("autocut-trim-*"))
+
+
+def test_control_flow_exception_during_execution_is_preserved_and_cleaned(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    source, destination, _ = _install_components(monkeypatch, tmp_path)
+    interrupt = KeyboardInterrupt()
+    monkeypatch.setattr(
+        service_module,
+        "execute_trim_command",
+        lambda *a, **k: (_ for _ in ()).throw(interrupt),
+    )
+    with pytest.raises(KeyboardInterrupt) as raised:
+        trim_media(_request(source, destination), _encoding())
+    assert raised.value is interrupt
+    assert not destination.exists()
     assert not list(tmp_path.glob("autocut-trim-*"))
 
 
@@ -378,15 +629,19 @@ def test_successful_publication_reports_cleanup_warning(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     source, destination, _ = _install_components(monkeypatch, tmp_path)
-    monkeypatch.setattr(
-        service_module,
-        "_cleanup_temporary_paths",
-        lambda *a, **k: [PermissionError("cleanup denied")],
-    )
+    real_cleanup = service_module._cleanup_temporary_paths
+
+    def cleanup_with_warning(output: Path, directory: Path):
+        errors = real_cleanup(output, directory)
+        errors.append(PermissionError("cleanup denied"))
+        return errors
+
+    monkeypatch.setattr(service_module, "_cleanup_temporary_paths", cleanup_with_warning)
     result = trim_media(_request(source, destination), _encoding())
     assert result.output_path == destination.resolve()
     assert result.cleanup_warnings == ("cleanup denied",)
     assert destination.read_bytes() == b"rendered video bytes"
+    assert not list(tmp_path.glob("autocut-trim-*"))
 
 
 @pytest.mark.parametrize("render", [None, ""])
