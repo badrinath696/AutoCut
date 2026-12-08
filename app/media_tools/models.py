@@ -35,6 +35,25 @@ class ProcessResult(BaseModel):
         return value
 
 
+class IncrementalProcessResult(BaseModel):
+    """Completion status for a fully drained incremental subprocess."""
+
+    command: tuple[str, ...]
+    exit_code: int
+    stdout_bytes: int = Field(ge=0)
+    stderr: str
+    duration_seconds: float
+    stdout_eof: bool
+    consumer_finalized: bool
+
+    @field_validator("duration_seconds")
+    @classmethod
+    def duration_is_finite(cls, value: float) -> float:
+        if not math.isfinite(value) or value < 0:
+            raise ValueError("duration_seconds must be finite and non-negative")
+        return value
+
+
 class RationalValue(BaseModel):
     """Exact rational value represented without floating-point conversion."""
 

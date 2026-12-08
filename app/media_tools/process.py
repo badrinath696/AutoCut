@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import math
 import os
+import queue
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from enum import StrEnum
 from pathlib import Path
 from typing import BinaryIO
 
-from .models import ProcessResult
+from .models import IncrementalProcessResult, ProcessResult
+from .resources import ResourceBudgetTracker, ResourceDimension, ResourceLimitExceededError
 
 MAX_STDOUT_BYTES = 16 * 1024 * 1024
 MAX_STDERR_BYTES = 64 * 1024
@@ -31,6 +33,7 @@ class MediaToolErrorCategory(StrEnum):
     MEDIA_NOT_FOUND = "media_not_found"
     MEDIA_REJECTED = "media_rejected"
     PROCESS_FAILED = "process_failed"
+    CANCELLED = "cancelled"
 
 
 class MediaToolError(RuntimeError):
@@ -225,6 +228,225 @@ def run_process(
         stderr=stderr,
         duration_seconds=time.perf_counter() - started,
     )
+
+
+def run_process_incremental(
+    args: Sequence[str | os.PathLike[str]],
+    consumer: Callable[[bytes], None],
+    *,
+    resource_tracker: ResourceBudgetTracker,
+    cancel_event: threading.Event | None = None,
+    finalize_consumer: Callable[[], None] | None = None,
+    cwd: str | Path | None = None,
+    hide_console: bool = False,
+) -> IncrementalProcessResult:
+    """Deliver stdout chunks incrementally with bounded buffering and accounting.
+
+    The consumer runs synchronously and must return promptly. A successful
+    result is emitted only after stdout EOF, process reaping, and optional
+    consumer finalization. Evidence completeness/parsing remains the caller's
+    responsibility.
+    """
+    if not callable(consumer):
+        raise MediaToolError(MediaToolErrorCategory.INVALID_ARGUMENT, "consumer must be callable")
+    if not isinstance(resource_tracker, ResourceBudgetTracker):
+        raise MediaToolError(MediaToolErrorCategory.INVALID_ARGUMENT, "resource_tracker is required")
+    command = _validated_command(args)
+    started = time.perf_counter()
+    budget = resource_tracker.budget
+    try:
+        timeout_ms = budget.maximum_for(ResourceDimension.FFPROBE_PROCESS_MS)
+        grace_ms = budget.maximum_for(ResourceDimension.TERMINATION_GRACE_MS)
+        cleanup_ms = budget.maximum_for(ResourceDimension.CLEANUP_DEADLINE_MS)
+        # Force required dimensions to be present before starting an external process.
+        if timeout_ms is None or grace_ms is None or cleanup_ms is None or budget.maximum_for(ResourceDimension.EVIDENCE_BYTES) is None:
+            raise ValueError("incremental process requires evidence, process, termination, and cleanup budgets")
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise MediaToolError(MediaToolErrorCategory.INVALID_ARGUMENT, str(exc), command=command) from exc
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if hide_console and sys.platform == "win32" else 0
+    try:
+        child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, shell=False, cwd=cwd, creationflags=flags)
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        raise MediaToolError(MediaToolErrorCategory.TOOL_UNAVAILABLE,
+                             f"Could not execute {command[0]}: {exc}", command=command) from exc
+
+    chunks: queue.Queue[bytes | None] = queue.Queue(maxsize=1)
+    stop_reader = threading.Event()
+    stderr_buffer = bytearray()
+    stderr_truncated = threading.Event()
+    reader_errors: list[OSError] = []
+    stderr_lock = threading.Lock()
+
+    def read_stdout() -> None:
+        assert child.stdout is not None
+        try:
+            while not stop_reader.is_set():
+                # BufferedReader.read() may wait to fill the requested size.
+                # read1() performs at most one underlying pipe read and returns
+                # the currently available bytes, capped at 64 KiB.
+                data = child.stdout.read1(_READ_CHUNK_BYTES)
+                if not data:
+                    break
+                while not stop_reader.is_set():
+                    try:
+                        chunks.put(data, timeout=_POLL_INTERVAL_SECONDS)
+                        break
+                    except queue.Full:
+                        continue
+        except OSError as exc:
+            reader_errors.append(exc)
+        finally:
+            while not stop_reader.is_set():
+                try:
+                    chunks.put(None, timeout=_POLL_INTERVAL_SECONDS)
+                    break
+                except queue.Full:
+                    continue
+
+    def read_stderr() -> None:
+        assert child.stderr is not None
+        try:
+            while True:
+                data = child.stderr.read(_READ_CHUNK_BYTES)
+                if not data:
+                    break
+                with stderr_lock:
+                    stderr_buffer.extend(data)
+                    if len(stderr_buffer) > MAX_STDERR_BYTES:
+                        del stderr_buffer[:len(stderr_buffer) - MAX_STDERR_BYTES]
+                        stderr_truncated.set()
+        except OSError as exc:
+            reader_errors.append(exc)
+
+    readers = [threading.Thread(target=read_stdout, name="media-stdout", daemon=True),
+               threading.Thread(target=read_stderr, name="media-stderr", daemon=True)]
+    for reader in readers:
+        reader.start()
+    deadline = started + timeout_ms / 1000
+    stdout_bytes = 0
+    eof = False
+    finalized = False
+    try:
+        while not eof:
+            if cancel_event is not None and cancel_event.is_set():
+                raise MediaToolError(MediaToolErrorCategory.CANCELLED, "Process was cancelled", command=command)
+            remaining = deadline - time.perf_counter()
+            elapsed_ms = int((time.perf_counter() - started) * 1000)
+            try:
+                resource_tracker.check_value(ResourceDimension.FFPROBE_PROCESS_MS, elapsed_ms)
+            except ResourceLimitExceededError as exc:
+                raise MediaToolError(MediaToolErrorCategory.TIMEOUT, str(exc), command=command,
+                                     timeout_seconds=timeout_ms / 1000) from exc
+            if remaining <= 0:
+                raise MediaToolError(MediaToolErrorCategory.TIMEOUT,
+                                     f"Process exceeded its {timeout_ms} ms budget", command=command,
+                                     timeout_seconds=timeout_ms / 1000)
+            try:
+                chunk = chunks.get(timeout=min(_POLL_INTERVAL_SECONDS, remaining))
+            except queue.Empty:
+                if child.poll() is not None and not readers[0].is_alive() and chunks.empty():
+                    raise MediaToolError(MediaToolErrorCategory.PROCESS_FAILED,
+                                         "Stdout reader ended without signaling EOF", command=command)
+                continue
+            if chunk is None:
+                eof = True
+                break
+            try:
+                resource_tracker.consume(ResourceDimension.EVIDENCE_BYTES, len(chunk))
+            except ResourceLimitExceededError as exc:
+                raise MediaToolError(MediaToolErrorCategory.OUTPUT_LIMIT, str(exc), command=command) from exc
+            stdout_bytes += len(chunk)
+            consumer(chunk)
+        try:
+            child.wait(timeout=max(0.001, deadline - time.perf_counter()))
+        except subprocess.TimeoutExpired as exc:
+            raise MediaToolError(MediaToolErrorCategory.TIMEOUT,
+                                 f"Process exceeded its {timeout_ms} ms budget", command=command,
+                                 timeout_seconds=timeout_ms / 1000) from exc
+        try:
+            resource_tracker.check_value(ResourceDimension.FFPROBE_PROCESS_MS,
+                                         int((time.perf_counter() - started) * 1000))
+        except ResourceLimitExceededError as exc:
+            raise MediaToolError(MediaToolErrorCategory.TIMEOUT, str(exc), command=command,
+                                 timeout_seconds=timeout_ms / 1000) from exc
+        for reader in readers:
+            reader.join(timeout=max(0.001, cleanup_ms / 1000))
+        if any(reader.is_alive() for reader in readers):
+            raise MediaToolError(MediaToolErrorCategory.PROCESS_FAILED, "Output drain exceeded cleanup deadline", command=command)
+        if reader_errors:
+            raise MediaToolError(MediaToolErrorCategory.PROCESS_FAILED,
+                                 f"Could not collect process output: {reader_errors[0]}", command=command)
+        if child.returncode != 0:
+            raise MediaToolError(MediaToolErrorCategory.PROCESS_FAILED,
+                                 f"Process exited with code {child.returncode}: {command[0]}",
+                                 command=command, exit_code=child.returncode,
+                                 stderr=_decode_stderr(bytes(stderr_buffer), truncated=stderr_truncated.is_set()))
+        if finalize_consumer is not None:
+            finalize_consumer()
+        finalized = True
+    except BaseException as exc:
+        cleanup_errors = _cleanup_incremental(child, readers, chunks, stop_reader,
+                                              grace_ms=grace_ms, cleanup_ms=cleanup_ms)
+        for cleanup_error in cleanup_errors:
+            try:
+                exc.add_note(f"Subprocess cleanup also failed: {cleanup_error!r}")
+            except BaseException:
+                pass
+        raise
+    finally:
+        stop_reader.set()
+        for stream in (child.stdout, child.stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except BaseException:
+                    pass
+    return IncrementalProcessResult(command=command, exit_code=child.returncode or 0,
+                                    stdout_bytes=stdout_bytes,
+                                    stderr=_decode_stderr(bytes(stderr_buffer), truncated=stderr_truncated.is_set()),
+                                    duration_seconds=time.perf_counter() - started,
+                                    stdout_eof=eof, consumer_finalized=finalized)
+
+
+def _cleanup_incremental(child: subprocess.Popen[bytes], readers: list[threading.Thread],
+                         chunks: queue.Queue[bytes | None], stop_reader: threading.Event,
+                         *, grace_ms: int, cleanup_ms: int) -> list[BaseException]:
+    """Terminate, reap, and join drainers within injected cleanup bounds."""
+    errors: list[BaseException] = []
+    cleanup_end = time.perf_counter() + cleanup_ms / 1000
+    stop_reader.set()
+    try:
+        if child.poll() is None:
+            child.terminate()
+        try:
+            grace_wait = min(grace_ms / 1000, max(0.0, cleanup_end - time.perf_counter()))
+            child.wait(timeout=grace_wait)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait(timeout=max(0.0, cleanup_end - time.perf_counter()))
+    except BaseException as exc:
+        errors.append(exc)
+        try:
+            if child.poll() is None:
+                child.kill()
+            child.wait(timeout=max(0.0, cleanup_end - time.perf_counter()))
+        except BaseException as nested:
+            errors.append(nested)
+    for reader in readers:
+        try:
+            reader.join(timeout=max(0.0, cleanup_end - time.perf_counter()))
+            if reader.is_alive():
+                errors.append(RuntimeError(f"reader {reader.name} exceeded cleanup deadline"))
+        except BaseException as exc:
+            errors.append(exc)
+    for stream in (child.stdout, child.stderr):
+        if stream is not None:
+            try:
+                stream.close()
+            except BaseException as exc:
+                errors.append(exc)
+    return errors
 
 
 def _kill_process(child: subprocess.Popen[bytes]) -> None:
