@@ -4,6 +4,7 @@ __pycache__/
 *.py[cod]
 *.pyd
 .venv/
+.venv-uv/
 venv/
 
 # Environment secrets
