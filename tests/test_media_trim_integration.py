@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 import pytest
 
-from app.media_tools.discovery import discover_tools
+from media_tool_capabilities import encoders_or_skip, media_tool_or_skip
 from app.media_tools.ffprobe import inspect_media
 from app.media_tools.models import ToolInfo
 from app.media_tools.process import run_process
@@ -16,27 +15,10 @@ from app.media_tools.trim import TrimEncodingConfig, TrimRequest, TrimStrategy, 
 
 @pytest.fixture(scope="module")
 def real_media_tools() -> tuple[ToolInfo, ToolInfo]:
-    ffmpeg, ffprobe = discover_tools(timeout_seconds=10.0)
-    if not ffmpeg.available or not ffmpeg.executable_path:
-        pytest.skip(f"FFmpeg is unavailable for trim integration tests: {ffmpeg.error}")
-    if not ffprobe.available or not ffprobe.executable_path:
-        pytest.skip(f"FFprobe is unavailable for trim integration tests: {ffprobe.error}")
-
-    encoder_result = run_process(
-        [ffmpeg.executable_path, "-hide_banner", "-encoders"],
-        timeout_seconds=10.0,
-    )
-    assert encoder_result.exit_code == 0, encoder_result.stderr
-    encoder_lines = encoder_result.stdout.splitlines()
-    required_encoders = {"libx264", "aac"}
-    available_encoders = {
-        match.group(1)
-        for line in encoder_lines
-        if (match := re.search(r"\b(?:V|A|S|\.)(?:[A-Z.]{5})\s+([A-Za-z0-9_]+)\b", line))
-    }
-    missing = sorted(required_encoders - available_encoders)
-    if missing:
-        pytest.skip(f"FFmpeg lacks required integration-test encoders: {', '.join(missing)}")
+    ffmpeg = media_tool_or_skip("ffmpeg")
+    ffprobe = media_tool_or_skip("ffprobe")
+    assert ffmpeg.executable_path is not None
+    encoders_or_skip(ffmpeg.executable_path, {"libx264", "aac", "pcm_s16le"})
     return ffmpeg, ffprobe
 
 

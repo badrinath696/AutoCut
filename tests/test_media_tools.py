@@ -9,6 +9,11 @@ from pathlib import Path
 
 import pytest
 
+from media_tool_capabilities import (
+    encoders_or_skip,
+    local_fixture_or_skip,
+    media_tool_or_skip,
+)
 from app.media_tools import discovery, ffprobe, process
 from app.media_tools.models import (
     AudioStreamMetadata,
@@ -786,29 +791,26 @@ def test_conflicting_tool_configuration_is_rejected(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("name", ["ffmpeg", "ffprobe"])
 def test_real_tool_identity_and_version(name: str) -> None:
-    tool = discovery.discover_tool(name)
-    if not tool.available:
-        pytest.skip(f"{name} is not available on PATH: {tool.error}")
+    tool = media_tool_or_skip(name)
     assert tool.available
     assert tool.version is not None and tool.version.lower().startswith(f"{name} version ")
 
 
 def test_real_ffprobe_normal_fixture() -> None:
-    if not NORMAL_VIDEO.is_file():
-        pytest.skip("normal video fixture is unavailable")
-    metadata = ffprobe.inspect_media(NORMAL_VIDEO)
+    fixture = local_fixture_or_skip(NORMAL_VIDEO, "normal_video.mp4")
+    tool = media_tool_or_skip("ffprobe")
+    metadata = ffprobe.inspect_media(fixture, tool_info=tool)
     assert metadata.video_streams[0].width == 848
     assert metadata.audio_streams
 
 
 def test_real_ffprobe_rejects_corrupt_media(tmp_path: Path) -> None:
-    if not discovery.discover_tool("ffprobe").available:
-        pytest.skip("FFprobe is not available on PATH")
+    tool = media_tool_or_skip("ffprobe")
     corrupt = tmp_path / "corrupt.mp4"
     corrupt.write_bytes(b"not a media container")
 
     with pytest.raises(MediaToolError) as error:
-        ffprobe.inspect_media(corrupt)
+        ffprobe.inspect_media(corrupt, tool_info=tool)
 
     assert error.value.category == MediaToolErrorCategory.MEDIA_REJECTED
     assert error.value.exit_code not in (None, 0)
@@ -816,13 +818,13 @@ def test_real_ffprobe_rejects_corrupt_media(tmp_path: Path) -> None:
 
 
 def _real_ffmpeg_path() -> str:
-    ffmpeg, _ = discovery.discover_tools()
-    if not ffmpeg.available or not ffmpeg.executable_path:
-        pytest.skip(f"FFmpeg is not available: {ffmpeg.error}")
+    ffmpeg = media_tool_or_skip("ffmpeg")
+    assert ffmpeg.executable_path is not None
     return ffmpeg.executable_path
 
 
 def _generate_video_fixture(ffmpeg: str, output_path: Path) -> None:
+    encoders_or_skip(ffmpeg, {"mpeg4"})
     result = run_process(
         [
             ffmpeg,
@@ -844,16 +846,13 @@ def _generate_video_fixture(ffmpeg: str, output_path: Path) -> None:
         timeout_seconds=20,
     )
     assert result.exit_code == 0, result.stderr
-
-
 def test_real_ffprobe_zero_byte_file_returns_contextual_failure(tmp_path: Path) -> None:
-    if not discovery.discover_tool("ffprobe").available:
-        pytest.skip("FFprobe is not available on PATH")
+    tool = media_tool_or_skip("ffprobe")
     empty = tmp_path / "empty.mp4"
     empty.touch()
 
     with pytest.raises(MediaToolError) as error:
-        ffprobe.inspect_media(empty)
+        ffprobe.inspect_media(empty, tool_info=tool)
 
     assert error.value.category in {
         MediaToolErrorCategory.MEDIA_REJECTED,
@@ -863,7 +862,9 @@ def test_real_ffprobe_zero_byte_file_returns_contextual_failure(tmp_path: Path) 
 
 
 def test_real_ffprobe_audio_only_fixture(tmp_path: Path) -> None:
+    ffprobe_tool = media_tool_or_skip("ffprobe")
     ffmpeg = _real_ffmpeg_path()
+    encoders_or_skip(ffmpeg, {"aac"})
     audio = tmp_path / "audio-only.m4a"
     generated = run_process(
         [
@@ -887,7 +888,7 @@ def test_real_ffprobe_audio_only_fixture(tmp_path: Path) -> None:
     )
     assert generated.exit_code == 0, generated.stderr
 
-    metadata = ffprobe.inspect_media(audio)
+    metadata = ffprobe.inspect_media(audio, tool_info=ffprobe_tool)
 
     assert metadata.audio_streams
     assert metadata.video_streams == []
@@ -895,22 +896,24 @@ def test_real_ffprobe_audio_only_fixture(tmp_path: Path) -> None:
 
 
 def test_real_ffprobe_video_without_audio_fixture(tmp_path: Path) -> None:
+    ffprobe_tool = media_tool_or_skip("ffprobe")
     ffmpeg = _real_ffmpeg_path()
     video = tmp_path / "video-only.mp4"
     _generate_video_fixture(ffmpeg, video)
 
-    metadata = ffprobe.inspect_media(video)
+    metadata = ffprobe.inspect_media(video, tool_info=ffprobe_tool)
 
     assert metadata.video_streams
     assert metadata.audio_streams == []
 
 
 def test_real_ffprobe_handles_non_ascii_windows_path(tmp_path: Path) -> None:
+    ffprobe_tool = media_tool_or_skip("ffprobe")
     ffmpeg = _real_ffmpeg_path()
     video = tmp_path / "média_日本.mp4"
     _generate_video_fixture(ffmpeg, video)
 
-    metadata = ffprobe.inspect_media(video)
+    metadata = ffprobe.inspect_media(video, tool_info=ffprobe_tool)
 
     assert metadata.path == str(video.resolve())
     assert metadata.video_streams
@@ -928,9 +931,9 @@ def test_directory_path_is_not_accepted_as_media(tmp_path: Path) -> None:
 
 
 def test_real_ffprobe_smartphone_vfr_and_nonzero_pts() -> None:
-    if not SMARTPHONE_VIDEO.is_file():
-        pytest.skip("smartphone fixture is unavailable")
-    metadata = ffprobe.inspect_media(SMARTPHONE_VIDEO)
+    fixture = local_fixture_or_skip(SMARTPHONE_VIDEO, "smartphone_video.mp4")
+    tool = media_tool_or_skip("ffprobe")
+    metadata = ffprobe.inspect_media(fixture, tool_info=tool)
     stream = metadata.video_streams[0]
     assert stream.start_pts == 1116
     assert stream.duration_ts == 364451
@@ -939,7 +942,7 @@ def test_real_ffprobe_smartphone_vfr_and_nonzero_pts() -> None:
 
     result = run_process(
         [
-            discovery.discover_tool("ffprobe").executable_path or "ffprobe",
+            tool.executable_path or "ffprobe",
             "-v",
             "error",
             "-select_streams",
@@ -950,7 +953,7 @@ def test_real_ffprobe_smartphone_vfr_and_nonzero_pts() -> None:
             "%+#20",
             "-of",
             "csv=p=0",
-            str(SMARTPHONE_VIDEO),
+            str(fixture),
         ]
     )
     pts = [int(value) for value in result.stdout.splitlines() if value.strip()]

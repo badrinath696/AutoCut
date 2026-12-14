@@ -7,6 +7,11 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from media_tool_capabilities import (
+    local_fixture_or_skip,
+    media_tool_or_skip,
+    symlink_or_skip,
+)
 from app.media_tools import ffprobe
 from app.media_tools.models import (
     AudioStreamMetadata,
@@ -113,8 +118,8 @@ def test_existing_symlink_alias_is_same_file_when_supported(tmp_path: Path) -> N
     source.touch()
     try:
         alias.symlink_to(source)
-    except OSError as exc:
-        pytest.skip(f"Symlink creation is not permitted in this Windows environment: {exc}")
+    except (OSError, NotImplementedError) as exc:
+        symlink_or_skip(exc, "file symlink for source-alias validation")
     with pytest.raises(ValidationError, match="different files"):
         TrimRequest(
             source_path=source, output_path=alias,
@@ -143,8 +148,8 @@ def test_nonexistent_output_resolves_symlinked_parent_without_creation(tmp_path:
     alias = tmp_path / "alias"
     try:
         alias.symlink_to(actual, target_is_directory=True)
-    except OSError as exc:
-        pytest.skip(f"Directory symlink creation is not permitted in this Windows environment: {exc}")
+    except (OSError, NotImplementedError) as exc:
+        symlink_or_skip(exc, "directory symlink for output-parent validation")
     output = alias / "new-output.mp4"
     assert normalize_path(output) == actual / "new-output.mp4"
     assert not (actual / "new-output.mp4").exists()
@@ -935,14 +940,11 @@ def test_execution_plan_rejects_audio_without_timing_representation(
 
 
 def test_real_ffprobe_to_preflight_integration() -> None:
-    from app.media_tools import discovery
-
-    fixture = Path(__file__).parents[1] / "test_media" / "normal_video.mp4"
-    tool = discovery.discover_tool("ffprobe")
-    if not fixture.is_file():
-        pytest.skip("Local normal_video.mp4 fixture is unavailable")
-    if not tool.available or not tool.executable_path:
-        pytest.skip(f"FFprobe is unavailable: {tool.error}")
+    fixture = local_fixture_or_skip(
+        Path(__file__).parents[1] / "test_media" / "normal_video.mp4",
+        "normal_video.mp4",
+    )
+    tool = media_tool_or_skip("ffprobe")
     metadata = ffprobe.inspect_media(fixture, tool_info=tool)
     duration = metadata.duration_seconds_exact
     assert duration is not None
@@ -961,14 +963,11 @@ def test_real_ffprobe_to_preflight_integration() -> None:
 
 
 def test_real_smartphone_ffprobe_preflight_from_video_presentation_start() -> None:
-    from app.media_tools import discovery
-
-    fixture = Path(__file__).parents[1] / "test_media" / "smartphone_video.mp4"
-    tool = discovery.discover_tool("ffprobe")
-    if not fixture.is_file():
-        pytest.skip("Local smartphone_video.mp4 fixture is unavailable")
-    if not tool.available or not tool.executable_path:
-        pytest.skip(f"FFprobe is unavailable: {tool.error}")
+    fixture = local_fixture_or_skip(
+        Path(__file__).parents[1] / "test_media" / "smartphone_video.mp4",
+        "smartphone_video.mp4",
+    )
+    tool = media_tool_or_skip("ffprobe")
     metadata = ffprobe.inspect_media(fixture, tool_info=tool)
     video = metadata.video_streams[0]
     plan = preflight_trim(

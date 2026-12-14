@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from media_tool_capabilities import symlink_or_skip
 from app.media_tools.models import MediaMetadata, RationalValue, ToolInfo, VideoStreamMetadata
 from app.media_tools.process import MediaToolError, MediaToolErrorCategory
 from app.media_tools.trim import (
@@ -505,13 +506,13 @@ def test_existing_requested_destination_entries_are_rejected_before_execution(
         try:
             destination.symlink_to(target)
         except (OSError, NotImplementedError) as exc:
-            pytest.skip(f"File symlink creation is unavailable: {exc}")
+            symlink_or_skip(exc, "existing destination symlink")
     else:
         target = tmp_path / "missing-target.mkv"
         try:
             destination.symlink_to(target)
         except (OSError, NotImplementedError) as exc:
-            pytest.skip(f"File symlink creation is unavailable: {exc}")
+            symlink_or_skip(exc, "dangling destination symlink")
 
     execute_calls: list[str] = []
     monkeypatch.setattr(service_module, "execute_trim_command", lambda *a, **k: execute_calls.append("run"))
