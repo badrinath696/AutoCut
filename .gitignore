@@ -17,6 +17,9 @@ venv/
 htmlcov/
 
 # Generated media and model files
+/test_input.mp4
+/trim_copy.mp4
+/trim_encoded.mp4
 test_media/*
 !test_media/README.md
 data/input/*
