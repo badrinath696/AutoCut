@@ -1,6 +1,6 @@
 # Development Roadmap
 
-Directional roadmap for automatic interview editing, core reference-guided editing with optional reference video input, local-first hybrid processing and Windows desktop. It is not a guaranteed schedule. Detailed acceptance documents are maintained for [v0.1](versions/v0.1-media-foundation.md) and [v0.2](versions/v0.2-audio-and-speech.md); milestones should be reassessed as evidence becomes available.
+Directional roadmap for automatic interview editing, core reference-guided editing with optional reference video input, local-first hybrid processing and Windows desktop. It is not a guaranteed schedule. Detailed acceptance documents are maintained for [v0.1](versions/v0.1-media-foundation.md) and [v0.2](versions/v0.2-audio-and-speech.md); milestones should be reassessed as evidence becomes available. Standalone trim is implemented. Concatenation and general rendering remain separate v0.1 work; see the [concatenation plan](versions/v0.1-concatenation-implementation-plan.md) for gates.
 
 | Release | Objective |
 |---|---|

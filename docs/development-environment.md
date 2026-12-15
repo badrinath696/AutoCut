@@ -58,4 +58,4 @@ The repository has existing Ruff and mypy findings. Their current output is diag
 
 `uv.lock` pins direct and transitive Python packages and records artifact hashes from the configured package registry. `uv lock --check` checks consistency with the manifest; `uv sync --locked --no-build` requires the checked-in resolution and installs from wheels rather than building source distributions.
 
-The lock can be resolved for Windows x64 and Linux x86_64 using uv's platform selection. Linux resolution is package metadata and artifact-resolution evidence only. Tests and runtime behavior have been exercised on Windows; this guide makes no claim of Linux runtime verification.
+The lock can be resolved for Windows x64 and Linux x86_64 using uv's platform selection. Resolution alone does not establish runtime compatibility. The [hosted CI run](https://github.com/badrinath696/AutoCut/actions/runs/49536974904) exercised both platforms at `d772ebae187a0458f315c23c44a9d71bdae19c2f`. See [Current Development Status](current-status.md) for counts and limitations.

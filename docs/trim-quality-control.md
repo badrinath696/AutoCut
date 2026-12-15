@@ -18,4 +18,8 @@ Exact `Fraction` values from `RationalValue` are used for timing summaries. When
 
 The current metadata does not contain packet/frame timestamp sequences. QC therefore marks VFR preservation, timestamp monotonicity and discontinuity detection, full frame decodability, and packet-level A/V synchronization unavailable. Average and nominal frame rates do not prove VFR behavior. Metadata inspection confirms reported properties; it is not a media decode or corruption scan.
 
+The bounded decoded-media helpers in `tests/decoded_media.py` verify synthetic
+test outputs. They do not change the production QC contract or supply
+concatenation evidence.
+
 A later extension could add bounded packet/frame inspection behind the existing media-tool adapters, then define evidence-based endpoint and synchronization criteria. Such work should add independent tests and must not change the current report to claim properties the available evidence cannot establish. `inspect_trim_output()` remains available as a standalone API and is also called by `trim_media()` before publication.

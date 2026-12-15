@@ -13,6 +13,17 @@
 
 Confirmed media rejection is returned as a validation error. FFprobe availability, timeout, invalid output and other infrastructure failures propagate through `MediaToolError`. This is per-file, metadata-based validation; it does not fully decode or scan media for corruption. Editing-operation requirements are checked separately by the later EDL/operation validation stage.
 
+## Standalone trim (implemented)
+
+1. Validate the request, source and destination paths, and selected streams.
+2. Resolve the presentation timeline and construct an explicit re-encoding command.
+3. Render to a private temporary path on the destination filesystem.
+4. Inspect output metadata and publish without overwrite only when mandatory checks pass.
+5. Clean temporary paths and preserve primary errors with cleanup diagnostics.
+
+See [Trim workflow](trim-workflow.md) for the check-to-unlink limitation and
+[Trim QC](trim-quality-control.md) for unavailable decoded checks.
+
 ## Broader planned project flow
 
 1. Create a project and classify source footage and optional supporting assets. Keep an optional reference as a separate asset.

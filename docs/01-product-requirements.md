@@ -7,6 +7,7 @@ Given interview or talking-head footage, optional supporting assets, optional ed
 ## Accepted product decisions
 
 - Initial target: interviews, podcasts and talking-head footage.
+- Source-led, voice-over-led and reference-guided workflows are intended product directions, subject to milestone scope. The initial target does not define the full product boundary.
 - Primary workflow: automatic first draft, then user review and refinement.
 - Reference-guided editing is a core capability; reference video input is optional.
 - Processing is local-first hybrid. Optional cloud processing may be considered later, but is never mandatory for core functionality.

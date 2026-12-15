@@ -33,9 +33,9 @@ AutoCut is being developed in Python as a modular monolith and uses FFmpeg for m
 
 ## Current status
 
-Implemented: FFmpeg/FFprobe discovery and version checks, safe media process execution, metadata extraction/parsing, optional per-file media-role validation and associated tests.
+Implemented: FFmpeg/FFprobe discovery and version checks, bounded media process execution, metadata extraction, optional per-file media-role validation, and standalone trim with metadata QC and no-overwrite publication. Shared resource and evidence contracts support future operations.
 
-Planned: audio extraction/transcription, scene and visual analysis, interview content understanding, reference analysis/profile, editing decisions/EDL, automatic rough cuts, B-roll matching, captions, audio tools and desktop UI. Planned features are not implementation claims.
+Planned: concatenation, general rendering, audio extraction/transcription, scene and visual analysis, interview content understanding, reference analysis/profile, editing decisions/EDL, automatic rough cuts, B-roll matching, captions, audio tools and desktop UI. See the status document for current limits and verification.
 
 ## Project structure
 

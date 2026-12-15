@@ -4,6 +4,12 @@ AutoCut is one Windows desktop application built as a Python modular monolith. A
 
 This describes the target architecture. Implemented and planned functionality is tracked in [Current Development Status](current-status.md).
 
+The implemented boundary currently covers media discovery, metadata validation,
+shared process/resource contracts and standalone trim. The coordinator, project
+store, analysis, editing intelligence, EDL validator, general renderer and UI
+shown below remain planned. Test-only decoded helpers do not provide production
+analysis or QC.
+
 ## High-level flow
 
 ```text

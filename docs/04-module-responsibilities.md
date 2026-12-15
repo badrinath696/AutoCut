@@ -1,5 +1,8 @@
 # Module responsibilities
 Logical roles, not a requirement for 21 packages.
+The table describes target boundaries. Currently implemented media-tool and
+standalone trim responsibilities are documented in [Current Development Status](current-status.md).
+The other roles remain planned unless that status explicitly identifies them.
 | Responsibility | Owns | Boundary |
 |---|---|---|
 | Core/config | settings, IDs, errors, logging | no workflows |

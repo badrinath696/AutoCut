@@ -46,6 +46,12 @@ need separate attention and do not establish successful symlink verification.
 The Windows junction test may skip on Linux. The pytest summary lists all skips
 and reasons; counts can differ by platform.
 
+The [CI run for d772ebae187a0458f315c23c44a9d71bdae19c2f](https://github.com/badrinath696/AutoCut/actions/runs/49536974904)
+completed successfully on both platforms. Windows reported 581 passed with no
+skips. Ubuntu reported 580 passed and one Windows-only junction skip. Both jobs
+reported 59 Ruff findings and 16 mypy errors in six application files. These
+results apply to that commit.
+
 Ruff and application mypy run as non-blocking diagnostics while existing
 findings remain. Their exit codes and output appear in their own steps.
 Environment provisioning and tests are blocking. No credentials are persisted

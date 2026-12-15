@@ -1,83 +1,51 @@
-# Current Development Status
+# Current development status
 
-**Last updated:** 8 December 2026
+**Last updated** 15 December 2026
 
-AutoCut is under active development. The initial documentation foundation, media-tool integration and individual media-validation layer are implemented. Product direction is defined around automatic interview editing with optional reference-guided editing.
+AutoCut is an AI-first video editor in development. The initial implementation targets interviews, podcasts and talking-head footage. The goal is an editable first draft from source footage and optional B-roll, voice-over, music and reference material, followed by user review and refinement. Source-led, voice-over-led and reference-guided workflows are intended directions, subject to milestone decisions. Reference analysis is independent of source analysis and reference input is optional.
 
 ## Implemented
 
-### FFmpeg and FFprobe
+### Media processing
 
-- Executable discovery, identity and version verification.
-- Safe subprocess execution with timeouts and output limits.
-- Structured process errors and diagnostics.
-- FFprobe JSON parsing and video, audio and other stream metadata.
-- Rational timing, timestamps, stream details and Windows path handling.
-- Automated unit and integration tests.
+- FFmpeg and FFprobe discovery and version checks, shell-free process execution, bounded output and structured errors.
+- FFprobe JSON metadata inspection and typed stream metadata, including rational time bases and exact timing fields. Metadata rates and durations do not establish a complete decoded timeline.
+- Per-file validation with optional media roles. Video roles require actual video, audio roles require audio, and attached pictures do not count as video. Basic file checks and metadata validation do not scan the entire file for corruption.
+- Standalone trim preflight, stream selection, rational presentation-timeline mapping, explicit encoding configuration, FFmpeg execution and metadata-level output QC. `AUTO` uses re-encoding; stream-copy is currently rejected. Standalone trim writes a new file. Timeline edits remain non-destructive.
+- Temporary output is checked and QC runs before atomic no-overwrite publication. Windows uses rename and POSIX uses a hard link. Path checks fail closed on unexpected identity errors. Rollback checks the captured file identity before unlinking and preserves primary errors with cleanup diagnostics.
 
-### Resource, evidence and subprocess contracts
+### Shared infrastructure
 
-- Immutable job resource-budget and usage contracts, thread-safe resource accounting, and structured evidence outcome contracts are implemented. Limits are injected; production resource values are not defined.
-- Complete evidence payloads are checked for recursive immutability. Evidence contracts preserve exact rational timing but do not collect or parse media evidence.
-- The shared subprocess runner supports incremental stdout consumption, independent stderr draining, bounded diagnostics, injected resource accounting, timeout and cancellation handling, child-process cleanup, and consumer finalization after EOF and successful process completion.
+- Immutable resource-budget and evidence-outcome contracts, exact rational evidence times, and thread-safe accounting are available in `app/media_tools/resources.py` and `evidence.py`. Limits are injected; there are no approved production concatenation defaults. A complete evidence envelope validates the payload graph and state. It does not collect or validate decoded media.
+- The shared subprocess runner supports incremental stdout, independent bounded stderr draining, cancellation, timeouts and bounded cleanup. The incremental runner accounts for delivered bytes against an injected budget and finalizes the consumer after successful completion. Callbacks must return promptly. Reader or descendant-held handles can outlive the cleanup deadline; there is no OS-level process-tree containment.
+- Deterministic synthetic fixtures, decoded video/audio checks and capability checks live under `tests/`. They verify test media and trim behavior. They are not production decoded-evidence adapters or production decoded QC.
 
-### Media validation
+### Development verification
 
-- Optional roles: `MAIN_FOOTAGE`, `BROLL`, `REFERENCE_VIDEO`, `VOICEOVER` and `BACKGROUND_MUSIC`.
-- General validation accepts audio-only or actual-video-only files. Video roles require actual video; audio roles require audio. Attached pictures do not satisfy video requirements.
-- Missing, non-regular, empty and unreadable files are checked before probing.
-- Structured errors and warnings; confirmed media rejection becomes a validation error, while infrastructure failures propagate through `MediaToolError`.
-- Unknown optional metadata produces warnings. Result paths are absolute.
-- Validation uses metadata and basic readability; it does not decode the whole file or perform a full corruption scan. Editing-operation requirements remain separate.
+The [development guide](development-environment.md) describes CPython 3.14.3, uv 0.13.15 and locked wheel-only synchronization into a separate environment. The [CI workflow guide](ci-verification.md) describes SHA-pinned actions, archive checksums, strict media and symlink gates, and non-blocking Ruff and mypy diagnostics. Generated root media and local recordings are ignored; synthetic fixtures do not require private recordings.
 
-### Standalone trim
+The local Windows result for the implementation committed as `d772ebae187a0458f315c23c44a9d71bdae19c2f` was 575 passed and 6 skipped. The six skips were Windows symlink privilege failures (WinError 1314). The [hosted CI run](https://github.com/badrinath696/AutoCut/actions/runs/49536974904) for that commit passed 581 tests on Windows and 580 on Ubuntu, with one expected Windows-only junction skip on Ubuntu. Both jobs used strict media and symlink gates. The run reported 59 Ruff findings and 16 mypy errors in six application files. These diagnostics are non-blocking. This documentation change has not been tested by that run.
 
-- The standalone trim design is approved and documented in the [v0.1 media foundation specification](versions/v0.1-media-foundation.md).
-- Stream selection and validation, rational timeline preflight, deterministic FFmpeg command construction, process execution, and the end-to-end trim workflow are implemented.
-- Temporary output validation, safe QC-gated publication, and cleanup behavior are implemented.
-- Real FFmpeg integration tests cover the trim workflow. Standalone trimming is implemented and approved; this does not mean all v0.1 media-foundation operations are complete.
+## Approved design and remaining work
 
-### Standalone trim QC
+Standalone trim is implemented within the [media foundation](versions/v0.1-media-foundation.md). Its QC checks reported metadata; it cannot prove full decodability, exact decoded endpoints, VFR preservation or packet-level synchronization. Exact duration QC remains unavailable without an approved evidence-based policy.
 
-- Independent trim output metadata QC is implemented and integrated into publication gating.
-- QC checks the inspected output against the trim request before publication. Checks outside the implemented metadata scope remain unavailable and are not claims of full media integrity.
+Concatenation and general rendering are not implemented. The [concatenation design](versions/v0.1-concatenation-design.md) and [implementation plan](versions/v0.1-concatenation-implementation-plan.md) distinguish shared prerequisites from the remaining operation. Private SHA-256-verified staging, Windows write-denying handles, production decoded-evidence adapters, CFR and endpoint validation, concatenation planning/execution and decoded output QC remain unimplemented. Staging is intended to verify and protect staged bytes, without guaranteeing original-source immutability.
 
-**Reported suite verification:** 409 passed, 4 skipped. This is the reported current result; it was not rerun for this documentation update and does not verify concatenation.
+Production concatenation stays disabled until required finite resource limits have approved values and active enforcement, unresolved timing and compatibility policies are approved and implemented, and staging, evidence and publication gates are verified. No numeric tolerance, codec matrix or output-size enforcement policy has been selected here. General rendering has separate acceptance criteria.
 
-## Accepted product direction
+## Product direction
 
-- Interviews, podcasts and talking-head footage first.
-- Automatic first draft, then user review and manual refinement.
-- Reference video is optional input, but reference-guided editing is a core capability.
-- Analyze reference separately and use a structured Reference Editing Profile.
-- Local-first hybrid; cloud is optional and not mandatory.
-- Windows desktop first.
-- Focused AI editor with essential manual correction, not full professional-editor parity.
+- Windows desktop first, local-first hybrid processing and optional, consent-based cloud use.
+- Python modular monolith with bounded, sequential heavy work for the initial 8 GB integrated-graphics target. No measured minimum hardware or speed claim is made.
+- Preserve original media. Validate structured EDL decisions independently of FFmpeg and construct deterministic rendering commands from validated data.
+- Analyze an optional reference separately into a Reference Editing Profile. Use its observations to guide decisions without treating reference content as source media.
 
-## Planned work
+Audio and speech analysis, scene and visual analysis, reference profiles, editing intelligence, EDL validation, automatic rough cuts, B-roll matching, captions, general rendering and the desktop UI remain planned. See the [roadmap](11-development-roadmap.md) and [audio and speech milestone](versions/v0.2-audio-and-speech.md).
 
-### Remaining v0.1 media operations
+## Remaining limitations
 
-- Concatenation: the initial contract, bounded compact-record evidence architecture, and SHA-256-verified private staging design are approved and documented in the [concatenation design](versions/v0.1-concatenation-design.md); implementation has not started and remains subject to its blocker register.
-- Basic rendering with explicit options and audio policy.
-- General-render output QC against expected streams and output properties.
-
-Concatenation and general rendering are not implemented. Standalone trim-specific QC is implemented; this does not complete QC requirements for other operations.
-
-### v0.1 concatenation contract
-
-The initial concatenation policies and approved evidence/staging architecture are recorded in the [concatenation design](versions/v0.1-concatenation-design.md). This is a design milestone only; complete decoded-evidence parsing and video/audio evidence adapters, source staging, Windows write-denying locks, and concatenation are not implemented. Duration/endpoint tolerance, CFR quantization bounds, numeric resource limits, final output/container compatibility, and remaining final-frame-duration evidence details remain gated. Production concatenation remains disabled until all required finite resource limits have approved values and active enforcement mechanisms, and unresolved media-policy decisions are approved and enforced. Negative mapped presentation starts are rejected in v0.1; negative packet preroll is accepted only when skip/discard evidence reliably establishes the non-negative decoded presentation start.
-
-### Later milestones
-
-A general timeline/EDL renderer is not implemented. It remains separate from standalone trim and concatenation.
-
-- Audio extraction, ASR, timestamped transcripts and pause observations.
-- Scene/frame analysis and visual catalogue.
-- Interview content understanding, speaker observations where supported, highlight selection and explainable evidence.
-- Reference analysis and Reference Editing Profile.
-- Editing intelligence, EDL validation and automatic interview rough-cut generation.
-- Reference-guided editing and B-roll matching/placement.
-- Editable timeline, timeline preview, captions, basic audio/music and Windows desktop UI, followed by full timeline rendering and QC integration.
-
-Items under Planned work are plans, not implementation claims. Preserve original media, keep editing decisions separate from rendering, and document status only with verification evidence.
+- Rollback identity checking and unlinking are separate operations. Concurrent replacement between them is outside the supported threat model; arbitrary adversarial filesystem changes are not prevented.
+- Bounded subprocess cleanup does not guarantee termination of descendants that retain pipe handles. A blocked reader may finish later. Callback execution is synchronous.
+- Windows symlink verification requires the relevant privilege. Strict mode fails when it is unavailable. Ubuntu FFmpeg packages and hosted runner images can change.
+- Static-analysis findings remain. FFmpeg build and codec licensing require review before distribution. Packaging, release criteria, representative hardware measurements and product features remain outstanding.

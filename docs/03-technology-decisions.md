@@ -1,16 +1,16 @@
 # Technology decisions and evaluation
-Evaluation, not lockfile. Recheck Windows support, Python wheels, maintenance, dependencies and licenses at adoption. Python 3.14.3 is installed but not necessarily suitable; use a compatible project environment without uninstalling it.
+This is a technology evaluation. The [development guide](development-environment.md) and `uv.lock` record the tested Python 3.14.3 and uv 0.13.15 environment. Recheck platform support, wheels, maintenance, dependencies and licenses when adopting additional tools.
 | Candidate | Role / alternatives | Trade-off/status |
 |---|---|---|
-| Python | Application / C#, C++ | Chosen; packaging/native deps require care. |
+| Python | Application / C#, C++ | Chosen; CPython 3.14.3 tested in development and CI. Packaging remains open. |
 | FFmpeg/FFprobe | Media / GStreamer, OS codecs | Chosen direction; build/codecs affect license. |
 | whisper.cpp | ASR / faster-whisper, Vosk | Preferred candidate only; CPU quantization possible; model memory/latency vary; audit model terms separately. |
 | PySceneDetect | Scenes / OpenCV heuristics, TransNetV2 | Candidate; BSD-3-Clause, docs currently say Python >=3.10. |
 | OpenCV | Frames / Pillow, imageio, FFmpeg | Candidate; native package size and conflicting wheel variants. |
 | NumPy | Numerics / built-ins | Reported installed; verify wheel support. |
-| Pydantic | Schemas / dataclasses, jsonschema | Reported installed; migration policy needed. |
+| Pydantic | Schemas / dataclasses, jsonschema | Chosen for current contracts; pinned in the lockfile. Persisted-schema migration policy remains open. |
 | SQLite | Project metadata / JSON, other DB | Chosen direction; no service, migrations/concurrency needed. |
-| Pytest | Tests / unittest | Reported installed; plugin support to verify. |
+| Pytest | Tests / unittest | Chosen for the locked development environment. |
 | PySide6 | UI / WPF, Tk, webview | Evaluate only; Qt; Community LGPL/GPL options require packaging compliance. |
 | FastAPI | Future API / Flask/no API | Deferred until API need. |
 | React | Future web UI / Qt | Deferred; separate JS toolchain. |

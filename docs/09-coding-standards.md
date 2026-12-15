@@ -9,4 +9,4 @@ These standards apply to maintained and new implementation code. They do not imp
 - Justify dependencies and record licenses; avoid speculative frameworks.
 - Update docs/tests with behavior; state only verification performed.
 
-Formatter/linter choices and exact style limits await environment selection.
+Ruff and mypy are available in the locked development environment as non-blocking diagnostics. Existing findings remain visible; strict type checking and additional style rules require a separate decision.
