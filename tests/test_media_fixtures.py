@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from fractions import Fraction
 from pathlib import Path
 
@@ -42,7 +43,7 @@ def test_synthetic_fixture_recipe_contracts(
     assert fixture.path.is_file() and fixture.path.stat().st_size > 0
     assert bool(fixture.metadata.video_streams) is expected_video
     assert bool(fixture.metadata.audio_streams) is expected_audio
-    assert fixture.metadata.path == str(fixture.path.resolve())
+    assert os.path.samefile(fixture.metadata.path, fixture.path)
     if expected_video and not any(stream.is_attached_picture for stream in fixture.metadata.video_streams):
         assert fixture.frame_pts
         assert all(right > left for left, right in zip(fixture.frame_pts, fixture.frame_pts[1:]))
@@ -67,7 +68,7 @@ def test_synthetic_fixture_recipe_contracts(
 def test_empty_invalid_and_truncated_files_are_created_only_in_tmp_path(tmp_path: Path) -> None:
     empty, invalid, truncated = fixtures.invalid_media(tmp_path)
     for path in (empty, invalid, truncated):
-        assert path.parent == tmp_path.resolve()
+        assert os.path.samefile(path.parent, tmp_path)
         assert path.is_file()
     assert empty.stat().st_size == 0
     assert invalid.read_bytes() == b"not a media container"
@@ -87,7 +88,7 @@ def test_truncated_fixture_metadata_behavior_is_observed_not_assumed(
         assert error.command and Path(error.command[0]) == Path(ffprobe.executable_path or "")
         assert error.stderr.strip() or error.stdout.strip()
     else:
-        assert metadata.path == str(truncated.resolve())
+        assert os.path.samefile(metadata.path, truncated)
         assert metadata.format_name
         assert metadata.video_streams or metadata.audio_streams or metadata.other_streams
 

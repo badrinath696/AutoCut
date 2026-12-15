@@ -1,13 +1,18 @@
 from __future__ import annotations
 
 from fractions import Fraction
-from types import SimpleNamespace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-
 from media_tool_capabilities import symlink_or_skip
-from app.media_tools.models import MediaMetadata, RationalValue, ToolInfo, VideoStreamMetadata
+
+from app.media_tools.models import (
+    MediaMetadata,
+    RationalValue,
+    ToolInfo,
+    VideoStreamMetadata,
+)
 from app.media_tools.process import MediaToolError, MediaToolErrorCategory
 from app.media_tools.trim import (
     TrimEncodingConfig,
@@ -783,3 +788,94 @@ def test_publication_support_failure_is_detected_before_execution(
     assert execute_calls == []
     assert not destination.exists()
     assert not list(tmp_path.glob("autocut-trim-*"))
+
+
+def test_real_destination_created_at_publication_is_preserved(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    source, destination, _ = _install_components(monkeypatch, tmp_path)
+    publish = service_module._publish_no_replace
+
+    def create_competitor(rendered: Path, final: Path) -> None:
+        assert rendered.read_bytes() == b"rendered video bytes"
+        with final.open("xb") as contender:
+            contender.write(b"competing destination")
+        publish(rendered, final)
+
+    monkeypatch.setattr(service_module, "_publish_no_replace", create_competitor)
+    with pytest.raises(MediaToolError) as raised:
+        trim_media(_request(source, destination), _encoding())
+    assert raised.value.category == MediaToolErrorCategory.INVALID_ARGUMENT
+    assert destination.read_bytes() == b"competing destination"
+    assert source.read_bytes() == b"source stays untouched"
+    assert not list(tmp_path.glob("autocut-trim-*"))
+
+
+def test_real_published_output_is_rolled_back_on_result_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    source, destination, _ = _install_components(monkeypatch, tmp_path)
+    failure = RuntimeError("result construction failed")
+
+    def fail_result(**kwargs: object) -> None:
+        assert destination.read_bytes() == b"rendered video bytes"
+        raise failure
+
+    monkeypatch.setattr(service_module, "TrimWorkflowResult", fail_result)
+    with pytest.raises(RuntimeError) as raised:
+        trim_media(_request(source, destination), _encoding())
+    assert raised.value is failure
+    assert not destination.exists()
+    assert source.read_bytes() == b"source stays untouched"
+    assert not list(tmp_path.glob("autocut-trim-*"))
+
+
+def test_replaced_publication_is_preserved_on_identity_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    source, destination, _ = _install_components(monkeypatch, tmp_path)
+    displaced = tmp_path / "displaced"
+    publish = service_module._publish_no_replace
+
+    def replace_after_publication(rendered: Path, final: Path) -> None:
+        publish(rendered, final)
+        # Keep the published inode alive while creating a different file at the path.
+        final.rename(displaced)
+        final.write_bytes(b"competing destination")
+
+    monkeypatch.setattr(service_module, "_publish_no_replace", replace_after_publication)
+    with pytest.raises(MediaToolError, match="no longer identifies") as raised:
+        trim_media(_request(source, destination), _encoding())
+    assert raised.value.category == MediaToolErrorCategory.PROCESS_FAILED
+    assert destination.read_bytes() == b"competing destination"
+    assert displaced.read_bytes() == b"rendered video bytes"
+    assert source.read_bytes() == b"source stays untouched"
+    assert not list(tmp_path.glob("autocut-trim-*"))
+
+
+def test_rollback_failure_preserves_primary_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    source, destination, _ = _install_components(monkeypatch, tmp_path)
+    failure = RuntimeError("result construction failed")
+    unlink = Path.unlink
+
+    def fail_result(**kwargs: object) -> None:
+        raise failure
+
+    def deny_destination_unlink(path: Path, missing_ok: bool = False) -> None:
+        if path == destination:
+            raise PermissionError("rollback denied")
+        unlink(path, missing_ok=missing_ok)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(service_module, "TrimWorkflowResult", fail_result)
+        patch.setattr(Path, "unlink", deny_destination_unlink)
+        with pytest.raises(RuntimeError) as raised:
+            trim_media(_request(source, destination), _encoding())
+    assert raised.value is failure
+    assert any("rollback denied" in note for note in failure.__notes__)
+    assert destination.read_bytes() == b"rendered video bytes"
+    assert source.read_bytes() == b"source stays untouched"
+    assert not list(tmp_path.glob("autocut-trim-*"))
+    destination.unlink()
