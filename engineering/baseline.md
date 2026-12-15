@@ -1,0 +1,37 @@
+# Accepted engineering baseline
+
+## Checkpoint
+
+The accepted documentation checkpoint is
+`cac9877791831db58d487e74cba32b1c95a0b3bd`. The
+[hosted CI run](https://github.com/badrinath696/AutoCut/actions/runs/49540905154)
+completed successfully for that revision. Windows reported 581 passed, 0 skipped.
+Ubuntu reported 580 passed, 1 expected Windows-only junction skip. Both jobs
+reported 59 Ruff findings and 16 mypy errors in six application files as
+non-blocking diagnostics. Required tests and media/symlink capability gates remain
+blocking. The local Windows baseline of 575 passed, 6 symlink-privilege skips
+belongs to `d772ebae187a0458f315c23c44a9d71bdae19c2f`.
+
+The governance changes are outside that tested revision. Record their own
+verification and any later hosted result separately.
+
+## Accepted checkpoints
+
+| Area | Revision | Evidence and boundary |
+|---|---|---|
+| Repository hygiene | `c2b156865cad192f6fd580441293a63d678b31f7` | Generated root media untracked and ignored. Local copies preserved. |
+| Resource and evidence contracts | `03112689aedd18d6e3393a459851718232ed1f88` | Shared contracts and accounting, with injected limits |
+| Locked environment | `216a855f8a0d1b8fb45554c0b85b81eb20ecc101` | CPython 3.14.3, uv 0.13.15 and locked wheel-only setup |
+| Strict capability policy | `cd0cb20f374d8dcd08f625c69c108c754a0b4d75` | Media and symlink verification policies |
+| Synthetic fixtures | `06036b244695b1479476bf14e5a35b10ef807f79` | Deterministic test fixtures and contracts |
+| Subprocess lifecycle | `7acce9e9ce6cc99b4c8f7407219dcb13da1fa1b9` | Bounded cleanup, primary errors and reader ownership |
+| Decoded trim tests | `505ac298538e4691bd2a03199d8d9148aab1d1e7` | Test-only decoded verification helpers |
+| Filesystem verification | `b00af1d6a707a2d48187f321997f81c11cd35108` | Real identity and publication tests |
+| CI automation | `50a189f5f271513a44720f99482101b13494401d` | Pinned actions, checksums and mandatory capability gates |
+| Audio test correction | `433b510d484d45b5c1da61a5ae6932b5f5a3ad3b` | Cross-build tone analysis correction |
+| Trim path safety | `d772ebae187a0458f315c23c44a9d71bdae19c2f` | Fail-closed path validation and rollback |
+| Architecture reconciliation | `cac9877791831db58d487e74cba32b1c95a0b3bd` | Documentation reconciliation |
+
+These revisions identify changes, and their individual tests are not inferred
+from the latest run. See the [CI guide](../docs/ci-verification.md) and
+[environment guide](../docs/development-environment.md) for commands and gates.

@@ -56,6 +56,7 @@ Planned: concatenation, general rendering, audio extraction/transcription, scene
 - [Development roadmap](docs/11-development-roadmap.md)
 - [Architecture decisions](docs/12-architecture-decisions.md)
 - [Current development status](docs/current-status.md)
+- [Engineering workflow and records](engineering/README.md)
 
 ## Note
 

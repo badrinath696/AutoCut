@@ -29,6 +29,25 @@ Build a focused AI editor, not a complete professional editing suite. Prioritize
 
 ## Coding-agent workflow
 
+The [engineering workflow](engineering/README.md) defines the verification-driven
+lifecycle, task records, review outcomes and authorization boundaries. Use its
+task-specific checks in proportion to risk. Accepted architecture decisions
+remain in `docs/12-architecture-decisions.md`.
+
+### Planning and verification roles
+
+- ChatGPT supports planning, architecture reconciliation, task definition and evidence assessment.
+- Gemini Deep Research supports targeted external research when needed and authorized.
+- GitHub Copilot provides auxiliary assistance. GitHub Actions runs automated verification.
+- The human owner authorizes scope, decisions, dependencies, commits, pushes and merges, and accepts results.
+- Codex implements the authorized task and reports local verification. Antigravity independently reviews read-only unless separately authorized.
+
+Agents must preserve accepted decisions and stay within the authorized scope.
+Return unresolved product or architecture choices to the owner. Do not fabricate
+results, conceal failures, weaken checks or declare your own implementation
+independently verified. Independent approval and hosted CI evidence are
+separate requirements. See the workflow for correction and status rules.
+
 ### Codex — implementation agent
 
 - Implement only the bounded task explicitly assigned by the user.
