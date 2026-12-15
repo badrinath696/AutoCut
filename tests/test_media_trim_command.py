@@ -73,6 +73,7 @@ def _plan(
     channel_layout: str = "stereo",
 ):
     source = tmp_path / "interview source.mkv"
+    source.touch()
     monkeypatch.setattr(
         "app.media_tools.trim.preflight.inspect_media",
         lambda *_args, **_kwargs: _metadata(
@@ -94,6 +95,7 @@ def _plan(
 
 def _negative_origin_plan(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     source = tmp_path / "negative origin.mkv"
+    source.touch()
     video = VideoStreamMetadata(
         index=2,
         codec_name="h264",

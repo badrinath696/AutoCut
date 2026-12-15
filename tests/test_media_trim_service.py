@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import errno
+import os
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
@@ -25,6 +27,286 @@ from app.media_tools.trim import (
 )
 from app.media_tools.trim import preflight as preflight_module
 from app.media_tools.trim import service as service_module
+
+
+@pytest.mark.parametrize("source_kind", ["directory", "dot", "missing"])
+def test_invalid_source_never_reaches_discovery_or_render(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, source_kind: str
+) -> None:
+    if source_kind == "dot":
+        monkeypatch.chdir(tmp_path)
+    source = (Path(".") if source_kind == "dot" else
+              tmp_path if source_kind == "directory" else tmp_path / "missing")
+    destination = tmp_path / "output.mkv"
+    calls: list[str] = []
+    monkeypatch.setattr(service_module, "discover_tool", lambda *a, **k: calls.append("discover"))
+    monkeypatch.setattr(service_module, "execute_trim_command", lambda *a, **k: calls.append("render"))
+    with pytest.raises(MediaToolError) as error:
+        trim_media(_request(source, destination), _encoding())
+    assert error.value.category in (MediaToolErrorCategory.INVALID_ARGUMENT, MediaToolErrorCategory.MEDIA_NOT_FOUND)
+    assert not calls and not destination.exists()
+
+
+@pytest.mark.parametrize("kind", ["directory", "missing_parent", "file_parent"])
+def test_invalid_destination_never_renders(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
+) -> None:
+    source = tmp_path / "source"
+    source.write_bytes(b"source")
+    parent = tmp_path / "parent"
+    destination = parent / "output.mkv"
+    if kind == "directory":
+        destination.mkdir(parents=True)
+    elif kind == "file_parent":
+        parent.write_bytes(b"parent")
+    calls: list[str] = []
+    monkeypatch.setattr(service_module, "discover_tool", lambda *a, **k: calls.append("discover"))
+    with pytest.raises(MediaToolError) as error:
+        trim_media(_request(source, destination), _encoding())
+    assert error.value.category == MediaToolErrorCategory.INVALID_ARGUMENT
+    assert not calls and source.read_bytes() == b"source"
+    assert not list(tmp_path.glob("autocut-trim-*"))
+
+
+def test_normalization_failure_is_structured_before_discovery(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    source = tmp_path / "source"
+    source.touch()
+    request = _request(source, tmp_path / "output")
+    def denied(path: Path) -> Path:
+        raise PermissionError("normalization denied")
+    monkeypatch.setattr(preflight_module, "normalize_path", denied)
+    calls: list[str] = []
+    monkeypatch.setattr(service_module, "discover_tool", lambda *a, **k: calls.append("discover"))
+    with pytest.raises(MediaToolError, match="normalization denied") as error:
+        trim_media(request, _encoding())
+    assert error.value.category == MediaToolErrorCategory.INVALID_ARGUMENT
+    assert isinstance(error.value.__cause__, PermissionError)
+    assert not calls
+
+
+@pytest.mark.parametrize("error_type", [PermissionError, NotADirectoryError])
+def test_identity_inspection_failure_is_not_different(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, error_type: type[OSError]
+) -> None:
+    from app.media_tools.trim.models import paths_identify_same_file
+
+    source, other = tmp_path / "source", tmp_path / "other"
+    source.touch()
+    other.touch()
+    def denied(*args: object) -> bool:
+        raise error_type("identity denied")
+    monkeypatch.setattr(service_module.os.path, "samefile", denied)
+    with pytest.raises(error_type, match="identity denied"):
+        paths_identify_same_file(source, other)
+
+
+def test_stat_failure_is_structured_and_missing_output_is_allowed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from app.media_tools.trim.models import paths_identify_same_file
+
+    source, output = tmp_path / "source", tmp_path / "output"
+    source.touch()
+    assert not paths_identify_same_file(source, output)
+    request = _request(source, output)
+    original_stat = Path.stat
+
+    def denied(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if path == source:
+            raise PermissionError("source stat denied")
+        return original_stat(path, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "stat", denied)
+    monkeypatch.setattr(service_module, "discover_tool", lambda *a, **k: pytest.fail("discovery reached"))
+    with pytest.raises(MediaToolError, match="source stat denied") as error:
+        trim_media(request, _encoding())
+    assert error.value.category == MediaToolErrorCategory.INVALID_ARGUMENT
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("operation", ["resolve", "stat"])
+def test_posix_not_a_directory_reaches_preflight_boundary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, operation: str
+) -> None:
+    from app.media_tools.trim.models import normalize_path, paths_identify_same_file
+
+    source, parent = tmp_path / "source", tmp_path / "file-parent"
+    source.write_bytes(b"source")
+    parent.write_bytes(b"parent")
+    output = parent / "output.mkv"
+    original_resolve, original_stat, original_lstat = Path.resolve, Path.stat, Path.lstat
+
+    def not_directory() -> NotADirectoryError:
+        return NotADirectoryError(errno.ENOTDIR, "not a directory", os.fspath(output))
+
+    def resolve(path: Path, *, strict: bool = False) -> Path:
+        if path == output and operation == "resolve":
+            raise not_directory()
+        return original_resolve(path, strict=strict)
+
+    def stat_path(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if path == output and operation == "stat":
+            raise not_directory()
+        return original_stat(path, follow_symlinks=follow_symlinks)
+
+    def lstat_path(path: Path) -> os.stat_result:
+        if path == output:
+            raise not_directory()
+        return original_lstat(path)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+    monkeypatch.setattr(Path, "stat", stat_path)
+    monkeypatch.setattr(Path, "lstat", lstat_path)
+    if operation == "resolve":
+        with pytest.raises(NotADirectoryError):
+            normalize_path(output)
+    assert not paths_identify_same_file(source, output)
+    request = _request(source, output)
+    monkeypatch.setattr(service_module, "discover_tool", lambda *a, **k: pytest.fail("discovery reached"))
+    monkeypatch.setattr(service_module, "_create_temporary_output", lambda *a: pytest.fail("temporary output created"))
+    monkeypatch.setattr(service_module, "execute_trim_command", lambda *a, **k: pytest.fail("render reached"))
+    with pytest.raises(MediaToolError) as error:
+        trim_media(request, _encoding())
+    assert error.value.category == MediaToolErrorCategory.INVALID_ARGUMENT
+    assert isinstance(error.value.__cause__, NotADirectoryError)
+    assert source.read_bytes() == b"source" and parent.read_bytes() == b"parent"
+    assert not list(tmp_path.glob("autocut-trim-*"))
+
+
+@pytest.mark.parametrize("operation", ["resolve", "stat"])
+def test_destination_permission_error_is_not_missing_identity(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, operation: str
+) -> None:
+    from app.media_tools.trim.models import paths_identify_same_file
+
+    source, output = tmp_path / "source", tmp_path / "output"
+    source.touch()
+    original_resolve, original_stat = Path.resolve, Path.stat
+
+    def resolve(path: Path, *, strict: bool = False) -> Path:
+        if path == output and operation == "resolve":
+            raise PermissionError("destination denied")
+        return original_resolve(path, strict=strict)
+
+    def stat_path(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if path == output and operation == "stat":
+            raise PermissionError("destination denied")
+        return original_stat(path, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+    monkeypatch.setattr(Path, "stat", stat_path)
+    with pytest.raises(PermissionError, match="destination denied"):
+        paths_identify_same_file(source, output)
+
+
+@pytest.mark.parametrize("operation", ["resolve", "stat"])
+def test_unexplained_enotdir_does_not_establish_missing_identity(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, operation: str
+) -> None:
+    from app.media_tools.trim.models import paths_identify_same_file
+
+    source, output = tmp_path / "source", tmp_path / "output"
+    source.touch()
+    original_resolve, original_stat = Path.resolve, Path.stat
+
+    def resolve(path: Path, *, strict: bool = False) -> Path:
+        if path == output and operation == "resolve":
+            raise NotADirectoryError(errno.ENOTDIR, "unexpected ENOTDIR")
+        return original_resolve(path, strict=strict)
+
+    def stat_path(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if path == output and operation == "stat":
+            raise NotADirectoryError(errno.ENOTDIR, "unexpected ENOTDIR")
+        return original_stat(path, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+    monkeypatch.setattr(Path, "stat", stat_path)
+    with pytest.raises(NotADirectoryError, match="unexpected ENOTDIR"):
+        paths_identify_same_file(source, output)
+
+
+def test_publication_identity_failure_is_reported_and_never_unlinks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    rendered, destination = tmp_path / "rendered", tmp_path / "destination"
+    rendered.write_bytes(b"rendered")
+    destination.write_bytes(b"competitor")
+    identity = rendered.stat()
+    def denied(*args: object, **kwargs: object):
+        raise PermissionError("identity denied")
+    monkeypatch.setattr(Path, "lstat", denied)
+    with pytest.raises(PermissionError, match="identity denied"):
+        service_module._is_published_file(rendered, destination, (identity.st_dev, identity.st_ino))
+    error = service_module._rollback_published_output(rendered, destination, (identity.st_dev, identity.st_ino))
+    assert isinstance(error, PermissionError)
+    assert destination.read_bytes() == b"competitor"
+
+
+def test_publication_and_rollback_identity_errors_preserve_output_and_primary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    source, destination, _ = _install_components(monkeypatch, tmp_path)
+    def denied(*args: object) -> bool:
+        raise PermissionError("publication identity denied")
+    monkeypatch.setattr(service_module, "_is_published_file", denied)
+    with pytest.raises(MediaToolError, match="Cannot verify") as error:
+        trim_media(_request(source, destination), _encoding())
+    assert error.value.category == MediaToolErrorCategory.PROCESS_FAILED
+    assert isinstance(error.value.__cause__, PermissionError)
+    assert any("publication identity denied" in note for note in error.value.__notes__)
+    assert destination.read_bytes() == b"rendered video bytes"
+    assert source.read_bytes() == b"source stays untouched"
+    assert not list(tmp_path.glob("autocut-trim-*"))
+
+
+def test_unexpected_cleanup_failure_does_not_mask_primary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    source, destination, _ = _install_components(monkeypatch, tmp_path)
+    failure = RuntimeError("result failed")
+    def fail_result(**kwargs: object) -> None:
+        raise failure
+    cleanup = service_module._cleanup_temporary_paths
+    def fail_cleanup(output: Path, directory: Path):
+        cleanup(output, directory)
+        raise RuntimeError("cleanup failed")
+    monkeypatch.setattr(service_module, "TrimWorkflowResult", fail_result)
+    monkeypatch.setattr(service_module, "_cleanup_temporary_paths", fail_cleanup)
+    with pytest.raises(RuntimeError) as error:
+        trim_media(_request(source, destination), _encoding())
+    assert error.value is failure
+    assert any("cleanup failed" in note for note in failure.__notes__)
+    assert not destination.exists() and not list(tmp_path.glob("autocut-trim-*"))
+
+
+@pytest.mark.parametrize("failure", [PermissionError("probe denied"), RuntimeError("probe failed")])
+def test_publication_probe_cleanup_preserves_primary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failure: Exception
+) -> None:
+    destination = tmp_path / "output.mkv"
+    cleanup = service_module._cleanup_temporary_paths
+
+    def fail_probe(directory: Path) -> None:
+        raise failure
+
+    def fail_cleanup(output: Path, directory: Path):
+        cleanup(output, directory)
+        raise RuntimeError("cleanup failed")
+
+    monkeypatch.setattr(service_module, "_verify_atomic_publication", fail_probe)
+    monkeypatch.setattr(service_module, "_cleanup_temporary_paths", fail_cleanup)
+    with pytest.raises(Exception) as error:
+        service_module._create_temporary_output(destination)
+    if isinstance(failure, OSError):
+        assert isinstance(error.value, MediaToolError)
+        assert error.value.category == MediaToolErrorCategory.INVALID_OUTPUT
+        assert error.value.__cause__ is failure
+    else:
+        assert error.value is failure
+    assert any("cleanup failed" in note for note in error.value.__notes__)
+    assert not destination.exists() and not list(tmp_path.glob("autocut-trim-*"))
 
 
 def _rv(value: Fraction) -> RationalValue:

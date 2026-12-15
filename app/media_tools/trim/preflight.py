@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 import os
+import stat
 from fractions import Fraction
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..ffprobe import inspect_media
-from ..models import AudioStreamMetadata, MediaMetadata, RationalValue, ToolInfo, VideoStreamMetadata
+from ..models import (
+    AudioStreamMetadata,
+    MediaMetadata,
+    RationalValue,
+    ToolInfo,
+    VideoStreamMetadata,
+)
 from ..process import MediaToolError, MediaToolErrorCategory
 from .models import TrimRequest, TrimStrategy, normalize_path, paths_identify_same_file
 from .selection import select_audio_stream, select_video_stream
@@ -53,7 +61,7 @@ class TrimExecutionPlan(BaseModel):
             self.timeline.video_start_seconds,
             self.timeline.video_end_seconds,
         )
-        if paths_identify_same_file(self.source_path, self.output_path):
+        if _paths_identify_same_file(Path(self.source_path), Path(self.output_path)):
             raise ValueError("source and output paths must identify different files")
         if self.actual_strategy == TrimStrategy.AUTO:
             raise ValueError("actual_strategy cannot be AUTO")
@@ -108,18 +116,13 @@ def preflight_trim(
     it must cover the full requested interval; partial audio is rejected rather
     than silently truncated or filled with generated silence.
     """
-    normalized_source = normalize_path(request.source_path)
-    normalized_output = normalize_path(request.output_path)
+    normalized_source, normalized_output = _validate_trim_paths(
+        request.source_path, request.output_path
+    )
     if request.strategy == TrimStrategy.STREAM_COPY:
         raise MediaToolError(
             MediaToolErrorCategory.INVALID_ARGUMENT,
             "STREAM_COPY is not supported by trim preflight yet",
-            path=os.fspath(normalized_source),
-        )
-    if paths_identify_same_file(normalized_source, normalized_output):
-        raise MediaToolError(
-            MediaToolErrorCategory.INVALID_ARGUMENT,
-            f"Source and output paths identify the same file: {normalized_source}",
             path=os.fspath(normalized_source),
         )
     metadata = inspect_media(
@@ -172,6 +175,73 @@ def preflight_trim(
         selected_video=video,
         selected_audio=audio,
     )
+
+
+def _paths_identify_same_file(source: Path, output: Path) -> bool:
+    try:
+        return paths_identify_same_file(source, output)
+    except (OSError, RuntimeError) as exc:
+        raise MediaToolError(
+            MediaToolErrorCategory.INVALID_ARGUMENT,
+            f"Cannot establish source and output identity: {exc}",
+            path=os.fspath(output),
+        ) from exc
+
+
+def _validate_trim_paths(source: Path, output: Path) -> tuple[Path, Path]:
+    """Validate existing source and destination entry before following aliases."""
+    try:
+        source = normalize_path(source)
+        source_info = source.stat()
+        if not stat.S_ISREG(source_info.st_mode):
+            raise MediaToolError(
+                MediaToolErrorCategory.INVALID_ARGUMENT,
+                f"Source is not a regular file: {source}", path=os.fspath(source),
+            )
+    except MediaToolError:
+        raise
+    except FileNotFoundError as exc:
+        raise MediaToolError(
+            MediaToolErrorCategory.MEDIA_NOT_FOUND,
+            f"Source is unavailable: {source}", path=os.fspath(source),
+        ) from exc
+    except (OSError, RuntimeError) as exc:
+        raise MediaToolError(
+            MediaToolErrorCategory.INVALID_ARGUMENT,
+            f"Cannot inspect source {source}: {exc}", path=os.fspath(source),
+        ) from exc
+    try:
+        # lstat also detects dangling links. Resolve only after checking the entry.
+        requested = output.expanduser()
+        try:
+            requested.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            raise MediaToolError(
+                MediaToolErrorCategory.INVALID_ARGUMENT,
+                "Output destination already exists", path=os.fspath(requested),
+            )
+        output = normalize_path(requested)
+        parent = output.parent.stat()
+        if not stat.S_ISDIR(parent.st_mode):
+            raise MediaToolError(
+                MediaToolErrorCategory.INVALID_ARGUMENT,
+                "Output parent is not a directory", path=os.fspath(output.parent),
+            )
+        if _paths_identify_same_file(source, output):
+            raise MediaToolError(
+                MediaToolErrorCategory.INVALID_ARGUMENT,
+                "Source and output identify the same file", path=os.fspath(output),
+            )
+    except MediaToolError:
+        raise
+    except (OSError, RuntimeError) as exc:
+        raise MediaToolError(
+            MediaToolErrorCategory.INVALID_ARGUMENT,
+            f"Cannot validate output {output}: {exc}", path=os.fspath(output),
+        ) from exc
+    return source, output
 
 
 def _interval_error(metadata: MediaMetadata, message: str) -> MediaToolError:

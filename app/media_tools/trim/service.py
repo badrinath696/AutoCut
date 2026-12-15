@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import stat
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal
 
@@ -15,8 +16,8 @@ from ..models import ToolInfo
 from ..process import MediaToolError, MediaToolErrorCategory
 from .command import TrimCommand, TrimEncodingConfig, build_trim_command
 from .execution import TrimExecutionResult, execute_trim_command
-from .models import TrimQualityReport, TrimRequest, TrimStrategy, normalize_path, paths_identify_same_file
-from .preflight import TrimExecutionPlan, preflight_trim
+from .models import TrimQualityReport, TrimRequest, TrimStrategy
+from .preflight import TrimExecutionPlan, _validate_trim_paths, preflight_trim
 from .quality_control import inspect_trim_output
 
 
@@ -76,11 +77,9 @@ def trim_media(
     """Validate, render to a private temporary path, and publish without overwrite."""
     validated_request = _validate_request(request)
     validated_encoding = _validate_encoding(encoding)
-    source_path = normalize_path(validated_request.source_path)
-    requested_destination = Path(validated_request.output_path).expanduser()
-    _reject_existing_destination(requested_destination)
-    destination_path = normalize_path(validated_request.output_path)
-    _validate_destination(source_path, destination_path)
+    source_path, destination_path = _validate_trim_paths(
+        validated_request.source_path, validated_request.output_path
+    )
 
     ffmpeg_tool = _require_tool(
         discover_tool("ffmpeg", ffmpeg_path, timeout_seconds=timeout_seconds),
@@ -130,7 +129,15 @@ def trim_media(
             )
         _publish_no_replace(temporary_output, destination_path)
         published = True
-        if not _is_published_file(temporary_output, destination_path, output_identity):
+        try:
+            owned = _is_published_file(temporary_output, destination_path, output_identity)
+        except OSError as exc:
+            raise MediaToolError(
+                MediaToolErrorCategory.PROCESS_FAILED,
+                f"Cannot verify published trim output identity: {exc}",
+                path=os.fspath(destination_path),
+            ) from exc
+        if not owned:
             raise MediaToolError(
                 MediaToolErrorCategory.PROCESS_FAILED,
                 "Published trim output no longer identifies the rendered temporary file",
@@ -151,21 +158,29 @@ def trim_media(
             quality_report=quality_report,
         )
     except BaseException as original_error:
-        cleanup_errors: list[OSError] = []
+        cleanup_errors: list[BaseException] = []
         if published:
-            rollback_error = _rollback_published_output(
-                temporary_output, destination_path, output_identity
-            )
-            if rollback_error is not None:
-                cleanup_errors.append(rollback_error)
-        cleanup_errors.extend(_cleanup_temporary_paths(temporary_output, temporary_directory))
+            try:
+                rollback_error = _rollback_published_output(
+                    temporary_output, destination_path, output_identity
+                )
+                if rollback_error is not None:
+                    cleanup_errors.append(rollback_error)
+            except BaseException as exc:
+                # Rollback must not replace the original workflow failure.
+                cleanup_errors.append(exc)
+        try:
+            cleanup_errors.extend(_cleanup_temporary_paths(temporary_output, temporary_directory))
+        except BaseException as exc:
+            # Keep the primary failure even if temporary cleanup itself fails.
+            cleanup_errors.append(exc)
         _attach_cleanup_errors(original_error, cleanup_errors)
         raise
 
-    cleanup_errors = _cleanup_temporary_paths(temporary_output, temporary_directory)
-    if cleanup_errors:
+    final_cleanup_errors = _cleanup_temporary_paths(temporary_output, temporary_directory)
+    if final_cleanup_errors:
         result = result.model_copy(
-            update={"cleanup_warnings": tuple(str(error) for error in cleanup_errors)}
+            update={"cleanup_warnings": tuple(str(error) for error in final_cleanup_errors)}
         )
     return result
 
@@ -188,25 +203,15 @@ def _validate_encoding(encoding: TrimEncodingConfig) -> TrimEncodingConfig:
         raise _invalid(f"trim encoding configuration is invalid: {exc}") from exc
 
 
-def _validate_destination(source: Path, destination: Path) -> None:
-    if paths_identify_same_file(source, destination):
-        raise _invalid("Source and destination identify the same file", path=source)
-    if os.path.lexists(destination):
-        raise _invalid("Output destination already exists", path=destination)
-    try:
-        parent_info = destination.parent.stat()
-    except OSError as exc:
-        raise _invalid(
-            f"Output parent directory is unavailable: {exc}", path=destination.parent
-        ) from exc
-    if not stat.S_ISDIR(parent_info.st_mode):
-        raise _invalid("Output parent path is not a directory", path=destination.parent)
-
-
 def _reject_existing_destination(destination: Path) -> None:
     """Reject the requested directory entry before normalization follows links."""
-    if os.path.lexists(destination):
-        raise _invalid("Output destination already exists", path=destination)
+    try:
+        destination.lstat()
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise _invalid(f"Cannot inspect output destination: {exc}", path=destination) from exc
+    raise _invalid("Output destination already exists", path=destination)
 
 
 def _require_tool(tool: ToolInfo, name: str, path: Path) -> ToolInfo:
@@ -240,14 +245,25 @@ def _create_temporary_output(destination: Path) -> tuple[Path, Path]:
     temporary_output = temporary_directory / f"render{destination.suffix}"
     try:
         _verify_atomic_publication(temporary_directory)
-    except OSError as exc:
-        cleanup_errors = _cleanup_temporary_paths(temporary_output, temporary_directory)
-        error = MediaToolError(
-            MediaToolErrorCategory.INVALID_OUTPUT,
-            f"Output filesystem cannot safely publish without overwrite: {exc}",
-            path=os.fspath(destination.parent),
+    except BaseException as exc:
+        error = (
+            MediaToolError(
+                MediaToolErrorCategory.INVALID_OUTPUT,
+                f"Output filesystem cannot safely publish without overwrite: {exc}",
+                path=os.fspath(destination.parent),
+            )
+            if isinstance(exc, OSError) else exc
         )
+        try:
+            cleanup_errors: list[BaseException] = list(
+                _cleanup_temporary_paths(temporary_output, temporary_directory)
+            )
+        except BaseException as cleanup_error:
+            # Report cleanup as secondary to the publication probe failure.
+            cleanup_errors = [cleanup_error]
         _attach_cleanup_errors(error, cleanup_errors)
+        if error is exc:
+            raise
         raise error from exc
     return temporary_directory, temporary_output
 
@@ -311,6 +327,12 @@ def _validate_temporary_output(path: Path) -> os.stat_result:
             "FFmpeg temporary output is empty",
             path=os.fspath(path),
         )
+    if not output_stat.st_ino:
+        raise MediaToolError(
+            MediaToolErrorCategory.INVALID_OUTPUT,
+            "Temporary output filesystem identity is unavailable",
+            path=os.fspath(path),
+        )
     return output_stat
 
 
@@ -324,13 +346,20 @@ def _publish_no_replace(temporary_output: Path, destination: Path) -> None:
             # POSIX hard-link creation is atomic and fails when the target exists.
             os.link(temporary_output, destination)
     except OSError as exc:
-        if os.path.lexists(destination):
-            raise _invalid("Output destination was created before publication", path=destination) from exc
-        raise MediaToolError(
+        error = MediaToolError(
             MediaToolErrorCategory.PROCESS_FAILED,
             f"Could not safely publish trim output without overwriting: {exc}",
             path=os.fspath(destination),
-        ) from exc
+        )
+        try:
+            destination.lstat()
+        except FileNotFoundError:
+            pass
+        except OSError as inspection_error:
+            error.add_note(f"Destination inspection after publication failure also failed: {inspection_error!r}")
+        else:
+            raise _invalid("Output destination was created before publication", path=destination) from exc
+        raise error from exc
 
 
 def _is_published_file(
@@ -338,13 +367,13 @@ def _is_published_file(
     destination: Path,
     expected_identity: tuple[int, int],
 ) -> bool:
+    # Compare the directory entry itself with the identity captured before
+    # publication. A symlink to the rendered file does not establish ownership.
     try:
-        if temporary_output.exists():
-            return os.path.samefile(temporary_output, destination)
-        info = destination.stat()
-        return (info.st_dev, info.st_ino) == expected_identity
-    except OSError:
+        info = destination.lstat()
+    except FileNotFoundError:
         return False
+    return stat.S_ISREG(info.st_mode) and (info.st_dev, info.st_ino) == expected_identity
 
 
 def _rollback_published_output(
@@ -388,7 +417,7 @@ def _cleanup_temporary_paths(output: Path, directory: Path) -> list[OSError]:
     return errors
 
 
-def _attach_cleanup_errors(original: BaseException, errors: list[OSError]) -> None:
+def _attach_cleanup_errors(original: BaseException, errors: Sequence[BaseException]) -> None:
     for error in errors:
         try:
             original.add_note(f"Temporary output cleanup also failed: {error!r}")

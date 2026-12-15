@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import os
+import stat
 from collections.abc import Mapping
 from enum import StrEnum
 from pathlib import Path
@@ -59,7 +60,11 @@ class TrimRequest(BaseModel):
     def validate_interval_and_paths(self) -> TrimRequest:
         if self.end_time_us <= self.start_time_us:
             raise ValueError("end_time_us must be greater than start_time_us")
-        if paths_identify_same_file(self.source_path, self.output_path):
+        try:
+            same_file = paths_identify_same_file(self.source_path, self.output_path)
+        except (OSError, RuntimeError) as exc:
+            raise ValueError(f"Cannot establish path identity: {exc}") from exc
+        if same_file:
             raise ValueError(
                 f"source_path and output_path must identify different files: "
                 f"{normalize_path(self.source_path)} and {normalize_path(self.output_path)}"
@@ -164,7 +169,11 @@ class TrimResult(BaseModel):
     def validate_result_contract(self) -> TrimResult:
         if self.end_time_us <= self.start_time_us:
             raise ValueError("end_time_us must be greater than start_time_us")
-        if paths_identify_same_file(self.source_path, self.output_path):
+        try:
+            same_file = paths_identify_same_file(self.source_path, self.output_path)
+        except (OSError, RuntimeError) as exc:
+            raise ValueError(f"Cannot establish path identity: {exc}") from exc
+        if same_file:
             raise ValueError("source_path and output_path must identify different files")
         return self
 
@@ -182,16 +191,55 @@ def _normalized_path(path: Path) -> str:
 
 def normalize_path(path: str | os.PathLike[str]) -> Path:
     """Expand and resolve path aliases without creating files or directories."""
-    return Path(path).expanduser().resolve(strict=False)
+    expanded = Path(path).expanduser()
+    try:
+        return expanded.resolve(strict=True)
+    except FileNotFoundError:
+        return Path(os.path.realpath(expanded, strict=os.path.ALLOW_MISSING))
+
+
+def _has_non_directory_parent(path: Path) -> bool:
+    for parent in path.parents:
+        try:
+            info = parent.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        return not stat.S_ISDIR(info.st_mode)
+    return False
 
 
 def _same_file_identity(source: Path, output: Path) -> bool:
-    if _normalized_path(source) == _normalized_path(output):
-        return True
+    normalized_source = _normalized_path(source)
+    output_error: NotADirectoryError | None = None
     try:
-        return source.exists() and output.exists() and os.path.samefile(source, output)
-    except OSError:
+        normalized_output = _normalized_path(output)
+    except NotADirectoryError as exc:
+        # An output below a non-directory cannot identify an existing file.
+        # Preflight still rejects the invalid parent before execution.
+        output_error = exc
+        normalized_output = None
+    if normalized_source == normalized_output:
+        return True
+    # Inspect both paths even when one is absent so access failures propagate.
+    try:
+        source.stat()
+    except FileNotFoundError:
+        source_missing = True
+    else:
+        source_missing = False
+    try:
+        output.stat()
+    except NotADirectoryError:
+        if not _has_non_directory_parent(output):
+            raise
         return False
+    except FileNotFoundError:
+        if output_error is not None and not _has_non_directory_parent(output):
+            raise output_error
+        return False
+    if output_error is not None:
+        raise output_error
+    return False if source_missing else os.path.samefile(source, output)
 
 
 def paths_identify_same_file(source: str | os.PathLike[str], output: str | os.PathLike[str]) -> bool:

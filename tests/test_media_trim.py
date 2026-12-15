@@ -75,6 +75,12 @@ def _request(**updates: object) -> TrimRequest:
     return TrimRequest(**values)
 
 
+@pytest.fixture
+def synthetic_preflight_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "source.mp4").touch()
+
+
 @pytest.mark.parametrize("values", [(True, 1), (0.5, 1), (0, 2.5)])
 def test_trim_timestamps_require_strict_integers(values: tuple[object, object]) -> None:
     with pytest.raises(ValidationError):
@@ -699,6 +705,7 @@ def test_timeline_rejects_missing_selected_stream_timing() -> None:
         resolve_presentation_timeline(metadata, metadata.video_streams[0])
 
 
+@pytest.mark.usefixtures("synthetic_preflight_source")
 def test_preflight_maps_relative_offsets_from_nonzero_absolute_origin(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -719,6 +726,7 @@ def test_preflight_maps_relative_offsets_from_nonzero_absolute_origin(
     assert plan.audio_stream_index == 5
 
 
+@pytest.mark.usefixtures("synthetic_preflight_source")
 def test_preflight_rejects_interval_beyond_source_end(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -744,6 +752,7 @@ def test_request_rejects_zero_length_or_reversed_interval(start: int, end: int) 
         )
 
 
+@pytest.mark.usefixtures("synthetic_preflight_source")
 def test_preflight_accepts_exact_source_end_boundary(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -792,6 +801,7 @@ def test_resolved_timeline_rejects_invalid_bounds_and_audio_state() -> None:
         )
 
 
+@pytest.mark.usefixtures("synthetic_preflight_source")
 def test_preflight_rejects_request_outside_selected_video_coverage(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -805,6 +815,7 @@ def test_preflight_rejects_request_outside_selected_video_coverage(
         preflight_trim(request)
 
 
+@pytest.mark.usefixtures("synthetic_preflight_source")
 def test_preflight_rejects_disjoint_selected_streams(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -823,6 +834,7 @@ def test_preflight_rejects_disjoint_selected_streams(
         preflight_trim(request)
 
 
+@pytest.mark.usefixtures("synthetic_preflight_source")
 def test_preflight_rejects_audio_that_ends_before_requested_interval(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -839,6 +851,7 @@ def test_preflight_rejects_audio_that_ends_before_requested_interval(
         preflight_trim(request)
 
 
+@pytest.mark.usefixtures("synthetic_preflight_source")
 def test_audio_starting_after_video_rejects_zero_relative_trim_without_audio_coverage(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -855,6 +868,7 @@ def test_audio_starting_after_video_rejects_zero_relative_trim_without_audio_cov
         preflight_trim(request)
 
 
+@pytest.mark.usefixtures("synthetic_preflight_source")
 def test_preflight_rejects_stream_copy_and_preserves_reencode(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -874,6 +888,7 @@ def test_preflight_rejects_stream_copy_and_preserves_reencode(
 
 
 @pytest.mark.parametrize("invalid_rate", [None, 0])
+@pytest.mark.usefixtures("synthetic_preflight_source")
 def test_preflight_raises_contextual_error_for_invalid_audio_sample_rate(
     monkeypatch: pytest.MonkeyPatch, invalid_rate: int | None
 ) -> None:
@@ -898,6 +913,7 @@ def test_preflight_raises_contextual_error_for_invalid_audio_sample_rate(
         {"duration_ts": None, "duration_seconds_exact": None},
     ],
 )
+@pytest.mark.usefixtures("synthetic_preflight_source")
 def test_execution_plan_rejects_video_without_timing_representation(
     monkeypatch: pytest.MonkeyPatch, field_updates: dict[str, object]
 ) -> None:
@@ -921,6 +937,7 @@ def test_execution_plan_rejects_video_without_timing_representation(
         {"duration_ts": None, "duration_seconds_exact": None},
     ],
 )
+@pytest.mark.usefixtures("synthetic_preflight_source")
 def test_execution_plan_rejects_audio_without_timing_representation(
     monkeypatch: pytest.MonkeyPatch, field_updates: dict[str, object]
 ) -> None:
@@ -1034,6 +1051,7 @@ def test_real_vfr_ffprobe_preflight_from_video_presentation_start(tmp_path: Path
         )
 
 
+@pytest.mark.usefixtures("synthetic_preflight_source")
 def test_video_only_preflight_works_without_audio(monkeypatch: pytest.MonkeyPatch) -> None:
     metadata = _timed_metadata()
     monkeypatch.setattr("app.media_tools.trim.preflight.inspect_media", lambda *a, **k: metadata)
@@ -1055,6 +1073,7 @@ def test_video_only_preflight_works_without_audio(monkeypatch: pytest.MonkeyPatc
     "video_index,audio_index",
     [(99, None), (None, 99)],
 )
+@pytest.mark.usefixtures("synthetic_preflight_source")
 def test_preflight_propagates_invalid_explicit_stream_selection(
     monkeypatch: pytest.MonkeyPatch, video_index: int | None, audio_index: int | None
 ) -> None:
