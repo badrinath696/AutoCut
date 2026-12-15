@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import math
+import struct
 from fractions import Fraction
 from pathlib import Path
 
@@ -23,8 +25,9 @@ def assert_marker(video: decoded.DecodedVideo) -> None:
     assert blue > 140 and red < 120 and green < 180
 
 
-def assert_tone(audio: decoded.DecodedAudio, expected: int) -> None:
-    assert abs(audio.tone_hz() - expected) < 2
+def assert_tone(audio: decoded.DecodedAudio, expected: int, *, channel: int = 0,
+                start_sample: int = 0, end_sample: int | None = None) -> None:
+    assert abs(audio.tone_hz(channel, start_sample=start_sample, end_sample=end_sample) - expected) < 2
 
 
 def test_landscape_decoded_markers(tmp_path: Path, tools: tuple[ToolInfo, ToolInfo]) -> None:
@@ -81,16 +84,52 @@ def test_audio_only_and_explicit_analysis_conversion(tmp_path: Path, tools: tupl
     audio = decoded.decode_audio(fixture, *tools, expected_samples=(19_200, 20_223))
     assert (audio.native_sample_rate, audio.native_channels) == (48_000, 1)
     assert 19_200 <= audio.samples_per_channel < 19_200 + 1024
-    assert_tone(audio, 660)
+    # The source recipe is 400 ms. Exclude 50 ms at each end for AAC
+    # priming/padding and transient artifacts, at either analysis rate.
+    assert_tone(audio, 660, start_sample=48_000 // 20, end_sample=48_000 * 7 // 20)
     converted = decoded.decode_audio(fixture, *tools, analysis_rate=24_000, analysis_channels=2,
                                      expected_samples=(9_600, 10_111))
     assert (converted.native_sample_rate, converted.native_channels) == (48_000, 1)
     assert (converted.sample_rate, converted.channels) == (24_000, 2)
-    assert_tone(converted, 660)
-    assert_tone_channel = converted.tone_hz(1)
-    assert abs(assert_tone_channel - 660) < 2
+    for channel in (0, 1):
+        assert_tone(converted, 660, channel=channel,
+                    start_sample=24_000 // 20, end_sample=24_000 * 7 // 20)
     with pytest.raises(AssertionError, match="video stream missing"):
         decoded.decode_video(fixture, *tools)
+
+
+def _synthetic_tone(frequency: int, *, noisy_edges: bool = False) -> decoded.DecodedAudio:
+    rate = 48_000
+    samples = []
+    for i in range(rate * 2 // 5):
+        if noisy_edges and (i < rate // 20 or i >= rate * 7 // 20):
+            value = 1 if i % 2 else -1
+        else:
+            value = round(8_000 * math.sin(2 * math.pi * frequency * i / rate))
+        samples.append(value)
+    pcm = b"".join(struct.pack("<h", value) for value in samples)
+    return decoded.DecodedAudio(pcm, rate, 1, rate, 1, complete=True)
+
+
+@pytest.mark.parametrize("noisy_edges", [False, True])
+def test_tone_measurement_uses_independent_interior(noisy_edges: bool) -> None:
+    audio = _synthetic_tone(660, noisy_edges=noisy_edges)
+    assert_tone(audio, 660, start_sample=2_400, end_sample=16_800)
+    assert_tone(audio, 660)  # Hysteresis also ignores the low-amplitude edges.
+
+
+def test_incorrect_interior_tone_is_rejected() -> None:
+    audio = _synthetic_tone(440, noisy_edges=True)
+    with pytest.raises(AssertionError):
+        assert_tone(audio, 660, start_sample=2_400, end_sample=16_800)
+
+
+def test_insufficient_tone_evidence_is_rejected() -> None:
+    audio = decoded.DecodedAudio(bytes(960), 48_000, 1, 48_000, 1)
+    with pytest.raises(ValueError, match="insufficient tone"):
+        audio.tone_hz()
+    with pytest.raises(ValueError, match="insufficient tone"):
+        _synthetic_tone(660).tone_hz(start_sample=2400, end_sample=2450)
 
 
 @pytest.mark.parametrize("text", [

@@ -84,11 +84,28 @@ class DecodedAudio:
         samples = self.channel_samples(channel)
         return math.sqrt(sum(s * s for s in samples) / len(samples))
 
-    def tone_hz(self, channel: int = 0) -> float:
+    def tone_hz(self, channel: int = 0, *, start_sample: int = 0,
+                end_sample: int | None = None) -> float:
+        """Estimate a steady tone using interpolated, hysteretic rising crossings."""
         samples = self.channel_samples(channel)
-        crossings = [i for i in range(1, len(samples)) if samples[i - 1] <= 0 < samples[i]]
-        if len(crossings) < 2:
-            raise ValueError("insufficient positive zero crossings")
+        end = len(samples) if end_sample is None else end_sample
+        if not 0 <= start_sample < end <= len(samples):
+            raise ValueError("invalid tone window")
+        samples = samples[start_sample:end]
+        # Require a negative excursion before each positive threshold crossing.
+        # This ignores small quantization and codec fluctuations near zero.
+        threshold = max(1.0, max(abs(s) for s in samples) * 0.1)
+        armed = False
+        crossings: list[float] = []
+        for i in range(1, len(samples)):
+            before, after = samples[i - 1], samples[i]
+            if before <= -threshold:
+                armed = True
+            if armed and before < threshold <= after:
+                crossings.append(i - 1 + (threshold - before) / (after - before))
+                armed = False
+        if len(crossings) < 3:
+            raise ValueError("insufficient tone crossings")
         return (len(crossings) - 1) * self.sample_rate / (crossings[-1] - crossings[0])
 
 
