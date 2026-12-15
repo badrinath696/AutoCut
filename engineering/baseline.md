@@ -12,8 +12,17 @@ non-blocking diagnostics. Required tests and media/symlink capability gates rema
 blocking. The local Windows baseline of 575 passed, 6 symlink-privilege skips
 belongs to `d772ebae187a0458f315c23c44a9d71bdae19c2f`.
 
-The governance changes are outside that tested revision. Record their own
-verification and any later hosted result separately.
+AC-HARNESS-007 was independently approved and committed as
+`add2e379f852e4ff35e7e67b96f66f467da5180e`. The
+[hosted run](https://github.com/badrinath696/AutoCut/actions/runs/49544977253)
+passed on that revision. Windows reported 581 passed, 0 skipped. Ubuntu reported
+580 passed, 1 expected Windows-only junction skip. Ruff reported 59 findings
+and application mypy reported 16 errors in six files. Both diagnostics remain
+non-blocking. The remote-tracking reflog records an update by push to this
+revision. The user confirmed the push and acceptance. No merge is recorded here.
+
+AC-HARNESS-008 local acceptance evidence is in its task record. Hosted CI for
+that task remains pending.
 
 ## Accepted checkpoints
 
@@ -31,6 +40,7 @@ verification and any later hosted result separately.
 | Audio test correction | `433b510d484d45b5c1da61a5ae6932b5f5a3ad3b` | Cross-build tone analysis correction |
 | Trim path safety | `d772ebae187a0458f315c23c44a9d71bdae19c2f` | Fail-closed path validation and rollback |
 | Architecture reconciliation | `cac9877791831db58d487e74cba32b1c95a0b3bd` | Documentation reconciliation |
+| Engineering governance | `add2e379f852e4ff35e7e67b96f66f467da5180e` | Independent approval and hosted CI recorded above |
 
 These revisions identify changes, and their individual tests are not inferred
 from the latest run. See the [CI guide](../docs/ci-verification.md) and

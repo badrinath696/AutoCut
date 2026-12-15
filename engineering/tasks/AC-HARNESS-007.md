@@ -2,7 +2,7 @@
 
 ## Scope
 
-- Status `review_required`
+- Status `verified`
 - The objective is bounded implementation, independent review and evidence tracking.
 - Starting commit `cac9877791831db58d487e74cba32b1c95a0b3bd`.
 - The task depends on accepted AC-HARNESS-006 documentation reconciliation.
@@ -25,9 +25,12 @@
 
 ## Evidence
 
-Implementation is in the current working-tree diff. Local documentation
-verification is recorded below. Independent review and hosted CI for these
-changes are pending. The [baseline](../baseline.md) covers the prior checkpoint.
+Implementation was committed as
+`add2e379f852e4ff35e7e67b96f66f467da5180e` after independent APPROVE with
+zero blocking findings. The user authorized the commit and confirmed the push.
+The remote-tracking reflog records an update by push to that revision.
+All nine reviewed SHA-256 prefixes matched before commit, and staged blobs
+matched Git-normalized working-tree content.
 
 - `git diff --check` passed. Separate untracked-file checks found no trailing
   whitespace or missing final newlines.
@@ -37,6 +40,11 @@ changes are pending. The [baseline](../baseline.md) covers the prior checkpoint.
   hashes matched the recorded values. Package inventories were inspected
   without installing or changing packages.
 - The [hosted run](https://github.com/badrinath696/AutoCut/actions/runs/49540905154)
-  verified the starting commit only. Full pytest was not rerun for this
+  verified the starting commit. Full pytest was not rerun locally for the
   documentation change.
-- Remaining work is independent review and separately authorized publication.
+- The [hosted run for the committed revision](https://github.com/badrinath696/AutoCut/actions/runs/49544977253)
+  passed on Windows with 581 passed and 0 skipped, and Ubuntu with 580 passed
+  and 1 expected Windows-only junction skip. Ruff reported 59 findings and
+  application mypy 16 errors in six files on both jobs.
+- The user accepted AC-HARNESS-007. Merge and branch protection are not
+  established by this evidence.
