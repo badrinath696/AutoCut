@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 import pytest
 
@@ -46,17 +47,6 @@ def _reap_test_child(child):
     except subprocess.TimeoutExpired:
         child.kill()
         child.wait(timeout=2.0)
-
-
-def test_inherited_pipe_handle_is_bounded_and_never_reports_success():
-    code="import subprocess,sys; subprocess.Popen([sys.executable,'-c','import time; time.sleep(2.5)']); print('parent-done')"
-    started=time.monotonic()
-    error, _ = _run_with_watchdog([sys.executable,'-c',code], timeout_seconds=3)
-    # One 1.0-second drain deadline plus process startup fits; a reset deadline
-    # in the exception handler would push this above this tolerance.
-    assert time.monotonic()-started < 1.7
-    assert isinstance(error,MediaToolError)
-    assert error.category == MediaToolErrorCategory.PROCESS_FAILED
 
 
 class FakeChild:
@@ -297,86 +287,170 @@ def test_incremental_reader_startup_failure_cleans_up_owned_and_unstarted_stream
                 reader.join(timeout=2.0)
 
 
-def _run_with_watchdog(args, *, timeout_seconds):
-    started = time.monotonic()
-    executor = ThreadPoolExecutor(max_workers=1)
-    future = executor.submit(run_process, args, timeout_seconds=timeout_seconds)
-    try:
-        try:
-            outcome = future.result(timeout=4.0)
-        except MediaToolError as error:
-            outcome = error
-        return outcome, time.monotonic() - started
-    finally:
-        executor.shutdown(wait=False, cancel_futures=True)
+def _assert_single_cleanup_budget(joins, cleanup_calls, budget):
+    """Check requested join budgets after a reader has consumed the deadline."""
+    exhausted = False
+    for timeout, still_alive in joins:
+        assert timeout is not None and 0 <= timeout <= budget + 1e-6
+        if exhausted:
+            assert timeout == 0, "a fresh cleanup budget was allocated"
+        if still_alive and timeout > 0:
+            exhausted = True
+    assert exhausted, "the inherited handle must keep a reader blocked"
+    assert not cleanup_calls, "cleanup was invoked again after the drain phase"
 
 
-def test_timeout_with_inherited_handles_keeps_timeout_and_partial_diagnostics():
-    code = ("import subprocess,sys,time; "
-            "sys.stdout.write('partial-out'); sys.stdout.flush(); "
-            "sys.stderr.write('partial-err'); sys.stderr.flush(); "
-            "subprocess.Popen([sys.executable,'-c','import time; time.sleep(2.5)']); time.sleep(5)")
-    error, elapsed = _run_with_watchdog([sys.executable, "-c", code], timeout_seconds=0.5)
-    assert isinstance(error, MediaToolError)
-    assert error.category == MediaToolErrorCategory.TIMEOUT
-    assert error.stdout == "partial-out" and "partial-err" in error.stderr
-    assert elapsed < 2.0
-    assert getattr(error, "__notes__", [])
-
-
-def test_output_limit_with_inherited_handles_keeps_output_limit_and_partial_diagnostics(monkeypatch):
-    monkeypatch.setattr(process, "MAX_STDOUT_BYTES", 64)
-    code = ("import subprocess,sys,time; "
-            "subprocess.Popen([sys.executable,'-c','import time; time.sleep(2.5)']); "
-            "sys.stderr.write('overflow-stderr'); sys.stderr.flush(); "
-            "sys.stdout.write('x'*4096); sys.stdout.flush(); time.sleep(5)")
-    error, elapsed = _run_with_watchdog([sys.executable, "-c", code], timeout_seconds=3)
-    assert isinstance(error, MediaToolError)
-    assert error.category == MediaToolErrorCategory.OUTPUT_LIMIT
-    assert len(error.stdout.encode()) == 64 and "overflow-stderr" in error.stderr
-    assert elapsed < 1.7
-    assert getattr(error, "__notes__", [])
-
-
-def test_successful_direct_child_with_inherited_handles_fails_with_partial_output():
-    code = ("import subprocess,sys; "
-            "subprocess.Popen([sys.executable,'-c','import time; time.sleep(2.5)']); "
-            "print('complete-child-output')")
-    error, elapsed = _run_with_watchdog([sys.executable, "-c", code], timeout_seconds=3)
-    assert isinstance(error, MediaToolError)
-    assert error.category == MediaToolErrorCategory.PROCESS_FAILED
-    assert error.stdout.strip() == "complete-child-output"
-    assert elapsed < 1.7
-
-
-def test_incremental_runner_does_not_start_second_cleanup_budget():
-    # The descendant inherits stderr only, so stdout reaches EOF and the direct
-    # child is reaped. The stderr reader then exhausts exactly one injected
-    # cleanup budget. A second budget from the exception handler is observable
-    # as a materially longer call.
-    code = (
-        "import subprocess,sys; "
-        "subprocess.Popen([sys.executable,'-c','import time; time.sleep(1.2)'], "
-        "stdout=subprocess.DEVNULL); "
-        "print('parent-output', flush=True)"
+def _run_inherited_case(monkeypatch, tmp_path, *, mode, incremental=False,
+                        startup_delay=0, inject_duplicate=False):
+    """Run a real child while observing only the cleanup clock and join requests."""
+    release = tmp_path / "release-inherited-reader"
+    descendant = (
+        "import os,sys,time\n"
+        "end=time.monotonic()+15\n"
+        "while not os.path.exists(sys.argv[1]) and time.monotonic()<end: time.sleep(.01)"
     )
-    executor = ThreadPoolExecutor(max_workers=1)
-    started=time.monotonic()
-    future = executor.submit(
-        process.run_process_incremental,
-        [sys.executable,'-c',code],lambda _:None,
-        resource_tracker=tracker_with_cleanup(300),
+    parent = (
+        "import subprocess,sys,time\n"
+        "kwargs = {'stdout':subprocess.DEVNULL} if sys.argv[3]=='incremental' else {}\n"
+        "subprocess.Popen([sys.executable,'-c',sys.argv[1],sys.argv[2]], **kwargs)\n"
+        "mode=sys.argv[4]\n"
+        "if mode=='timeout':\n"
+        " sys.stdout.write('partial-out'); sys.stdout.flush()\n"
+        " sys.stderr.write('partial-err'); sys.stderr.flush(); time.sleep(30)\n"
+        "elif mode=='overflow':\n"
+        " sys.stderr.write('overflow-stderr'); sys.stderr.flush()\n"
+        " sys.stdout.write('x'*4096); sys.stdout.flush(); time.sleep(30)\n"
+        "else: print('complete-child-output',flush=True)\n"
     )
+    joins, cleanup_calls, children, readers = [], [], [], []
+    frozen = None
+
+    def now():
+        return time.monotonic() if frozen is None else frozen
+
+    class ObservedReader(threading.Thread):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            readers.append(self)
+
+        def join(self, timeout=None):
+            nonlocal frozen
+            assert timeout is not None, "cleanup join must be bounded"
+            if frozen is None:
+                frozen = time.monotonic()
+            super().join(timeout)
+            alive = self.is_alive()
+            joins.append((timeout, alive))
+            # Advance the test clock by the requested wait when a reader
+            # remains blocked. Startup and ordinary scheduling stay outside it.
+            if alive:
+                frozen += timeout
+
+    real_popen = subprocess.Popen
+
+    def start_child(*args, **kwargs):
+        if startup_delay:
+            threading.Event().wait(startup_delay)
+        child = real_popen(*args, **kwargs)
+        children.append(child)
+        return child
+
+    def observe_cleanup(original):
+        def wrapped(*args, **kwargs):
+            cleanup_calls.append(kwargs.get("deadline"))
+            return original(*args, **kwargs)
+        return wrapped
+
+    monkeypatch.setattr(process, "time", SimpleNamespace(monotonic=now))
+    monkeypatch.setattr(process, "threading", SimpleNamespace(
+        Thread=ObservedReader, Event=threading.Event, Lock=threading.Lock,
+    ))
+    monkeypatch.setattr(process.subprocess, "Popen", start_child)
+    for name in ("_cleanup_interrupted_child", "_cleanup_incremental"):
+        monkeypatch.setattr(process, name, observe_cleanup(getattr(process, name)))
+    if mode == "overflow":
+        monkeypatch.setattr(process, "MAX_STDOUT_BYTES", 64)
+
+    args = [sys.executable, "-c", parent, descendant, str(release),
+            "incremental" if incremental else "buffered", mode]
+    executor = ThreadPoolExecutor(max_workers=1)
+    if incremental:
+        def run_incremental():
+            try:
+                return process.run_process_incremental(args, lambda _: None,
+                                                      resource_tracker=tracker_with_cleanup(300))
+            except MediaToolError:
+                if inject_duplicate:
+                    # Simulate the old exception handler allocating a fresh
+                    # cleanup budget while the inherited pipe remains open.
+                    process._cleanup_incremental(
+                        children[0], readers, queue.Queue(maxsize=1), threading.Event(),
+                        grace_ms=100, cleanup_ms=300,
+                    )
+                raise
+        future = executor.submit(run_incremental)
+    else:
+        future = executor.submit(run_process, args, timeout_seconds=3 if mode == "timeout" else 8)
     try:
         with pytest.raises(MediaToolError) as caught:
-            future.result(timeout=2.0)
-        outcome = caught.value
+            future.result(timeout=15)
+        _assert_single_cleanup_budget(joins, cleanup_calls, 0.3 if incremental else 1.0)
+        return caught.value
     finally:
+        release.write_text("release", encoding="utf-8")
+        for child in children:
+            _reap_test_child(child)
         executor.shutdown(wait=False, cancel_futures=True)
-    elapsed=time.monotonic()-started
-    assert outcome.category == MediaToolErrorCategory.PROCESS_FAILED
-    assert "cleanup deadline" in str(outcome)
-    assert elapsed < 0.75
+        for reader in readers:
+            if reader.ident is not None:
+                threading.Thread.join(reader, timeout=3)
+
+
+def test_inherited_pipe_handle_is_bounded_and_never_reports_success(monkeypatch, tmp_path):
+    error = _run_inherited_case(monkeypatch, tmp_path, mode="success")
+    assert error.category == MediaToolErrorCategory.PROCESS_FAILED
+    assert error.stdout.strip() == "complete-child-output"
+
+
+def test_timeout_with_inherited_handles_keeps_timeout_and_partial_diagnostics(monkeypatch, tmp_path):
+    error = _run_inherited_case(monkeypatch, tmp_path, mode="timeout")
+    assert error.category == MediaToolErrorCategory.TIMEOUT
+    assert error.stdout == "partial-out" and "partial-err" in error.stderr
+    assert getattr(error, "__notes__", [])
+
+
+def test_output_limit_with_inherited_handles_keeps_output_limit_and_partial_diagnostics(
+    monkeypatch, tmp_path
+):
+    error = _run_inherited_case(monkeypatch, tmp_path, mode="overflow")
+    assert error.category == MediaToolErrorCategory.OUTPUT_LIMIT
+    assert len(error.stdout.encode()) == 64 and "overflow-stderr" in error.stderr
+    assert getattr(error, "__notes__", [])
+
+
+def test_successful_direct_child_with_inherited_handles_fails_with_partial_output(monkeypatch, tmp_path):
+    error = _run_inherited_case(monkeypatch, tmp_path, mode="success")
+    assert error.category == MediaToolErrorCategory.PROCESS_FAILED
+    assert error.stdout.strip() == "complete-child-output"
+
+
+def test_incremental_runner_does_not_start_second_cleanup_budget(monkeypatch, tmp_path):
+    error = _run_inherited_case(monkeypatch, tmp_path, mode="success", incremental=True)
+    assert error.category == MediaToolErrorCategory.PROCESS_FAILED
+    assert "cleanup deadline" in str(error)
+
+
+def test_cleanup_verification_is_independent_of_startup_delay(monkeypatch, tmp_path):
+    error = _run_inherited_case(monkeypatch, tmp_path, mode="success",
+                                incremental=True, startup_delay=0.9)
+    assert error.category == MediaToolErrorCategory.PROCESS_FAILED
+    assert "cleanup deadline" in str(error)
+
+
+def test_cleanup_budget_observer_rejects_duplicate_allocation(monkeypatch, tmp_path):
+    with pytest.raises(AssertionError, match="fresh cleanup budget"):
+        _run_inherited_case(monkeypatch, tmp_path, mode="success",
+                            incremental=True, inject_duplicate=True)
 
 
 def test_incremental_reader_releases_pipe_after_inherited_handle_closes_with_traceback_retained(
