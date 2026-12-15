@@ -19,7 +19,7 @@ from itertools import pairwise
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
-from media_tool_capabilities import encoders_or_skip
+from media_tool_capabilities import encoders_or_skip, media_tool_or_skip
 
 from app.media_tools.discovery import ToolInfo
 from app.media_tools.ffprobe import inspect_media
@@ -33,6 +33,10 @@ class SyntheticMedia:
     metadata: MediaMetadata
     frame_pts: tuple[Fraction, ...] = ()
     recipe: str = ""
+
+
+def verified_media_tools() -> tuple[ToolInfo, ToolInfo]:
+    return media_tool_or_skip("ffmpeg"), media_tool_or_skip("ffprobe")
 
 
 def _run(ffmpeg: ToolInfo, args: list[str], *, timeout: float = 20.0) -> None:
@@ -253,4 +257,58 @@ def nonuniform_video(directory: Path, ffmpeg: ToolInfo, ffprobe: ToolInfo) -> Sy
     path = _output(directory, "nonuniform.mkv")
     _run(ffmpeg, ["-n", "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=10:duration=1", "-vf", "select='not(mod(n,3))',setpts='if(eq(N,0),0,if(eq(N,1),2,if(eq(N,2),5,9)))/10/TB'", "-fps_mode", "vfr", "-an", "-c:v", "mpeg4", "-threads", "1", str(path)])
     return _verified(path, "nonuniform frame intervals experiment", ffmpeg, ffprobe, video=True, audio=False)
+
+
+def offset_vfr_av(directory: Path, ffmpeg: ToolInfo, ffprobe: ToolInfo) -> SyntheticMedia:
+    """Video starts at two seconds, with irregular PTS and a longer audio stream."""
+    encoders_or_skip(ffmpeg.executable_path or "", {"mpeg4", "aac"})
+    path = _output(directory, "offset-vfr-av.mp4")
+    _run(ffmpeg, [
+        "-n", "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=10:duration=1",
+        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1.5",
+        "-filter_complex",
+        "[0:v]select='not(mod(n,3))',settb=1/10000,setpts='20000+1000*if(eq(N,0),0,if(eq(N,1),2,if(eq(N,2),5,9)))'[v];[1:a]asetpts=PTS+2/TB[a]",
+        "-map", "[v]", "-map", "[a]", "-copyts", "-avoid_negative_ts", "disabled",
+        "-fps_mode:v", "vfr", "-c:v", "mpeg4", "-threads", "1", "-enc_time_base:v", "1:10000", "-video_track_timescale", "10000",
+        "-c:a", "aac", str(path),
+    ])
+    return _verified(path, "offset VFR video with longer audio", ffmpeg, ffprobe, video=True, audio=True)
+
+
+def temporal_markers(directory: Path, ffmpeg: ToolInfo, ffprobe: ToolInfo) -> SyntheticMedia:
+    """Twelve 10-fps colors and six 200-ms stereo tones in lossless MOV."""
+    import math
+    import struct
+    import wave
+
+    encoders_or_skip(ffmpeg.executable_path or "", {"png", "pcm_s16le"})
+    path = _output(directory, "temporal-markers.mov")
+    colors = (
+        (230, 30, 30), (30, 220, 30), (30, 30, 230), (230, 220, 30),
+        (220, 30, 220), (30, 220, 220), (230, 110, 30), (110, 30, 230),
+        (30, 110, 230), (180, 180, 180), (90, 200, 30), (200, 30, 100),
+    )
+    frequencies = (300, 500, 700, 900, 1100, 1300)
+    with tempfile.TemporaryDirectory(prefix="temporal-input-", dir=_trusted_root(directory)) as temp:
+        rgb = _output(Path(temp), "source.rgb")
+        wav = _output(Path(temp), "source.wav")
+        with rgb.open("xb") as output:
+            for color in colors:
+                output.write(bytes(color) * (80 * 48))
+        with wav.open("xb") as output, wave.open(output, "wb") as audio:
+            audio.setparams((2, 2, 48_000, 0, "NONE", "not compressed"))
+            for frequency in frequencies:
+                segment = bytearray()
+                for sample in range(9_600):
+                    value = round(8_000 * math.sin(2 * math.pi * frequency * sample / 48_000))
+                    segment.extend(struct.pack("<hh", value, value))
+                audio.writeframesraw(segment)
+        _run(ffmpeg, [
+            "-n", "-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", "80x48",
+            "-framerate", "10", "-i", str(rgb), "-i", str(wav),
+            "-map", "0:v:0", "-map", "1:a:0", "-c:v", "png", "-threads", "1",
+            "-pix_fmt", "rgb24", "-video_track_timescale", "10000",
+            "-c:a", "pcm_s16le", "-f", "mov", str(path),
+        ])
+    return _verified(path, "temporal color and tone markers", ffmpeg, ffprobe, video=True, audio=True)
 

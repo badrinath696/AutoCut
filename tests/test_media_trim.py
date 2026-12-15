@@ -4,14 +4,13 @@ import json
 from fractions import Fraction
 from pathlib import Path
 
+import media_fixtures as fixtures
 import pytest
-from pydantic import ValidationError
-
 from media_tool_capabilities import (
-    local_fixture_or_skip,
-    media_tool_or_skip,
     symlink_or_skip,
 )
+from pydantic import ValidationError
+
 from app.media_tools import ffprobe
 from app.media_tools.models import (
     AudioStreamMetadata,
@@ -939,20 +938,19 @@ def test_execution_plan_rejects_audio_without_timing_representation(
         )
 
 
-def test_real_ffprobe_to_preflight_integration() -> None:
-    fixture = local_fixture_or_skip(
-        Path(__file__).parents[1] / "test_media" / "normal_video.mp4",
-        "normal_video.mp4",
-    )
-    tool = media_tool_or_skip("ffprobe")
-    metadata = ffprobe.inspect_media(fixture, tool_info=tool)
+def test_real_ffprobe_to_preflight_integration(tmp_path: Path) -> None:
+    tools = fixtures.verified_media_tools()
+    fixture = fixtures.landscape_av(tmp_path, *tools)
+    tool = tools[1]
+    metadata = ffprobe.inspect_media(fixture.path, tool_info=tool)
     duration = metadata.duration_seconds_exact
     assert duration is not None
-    end_us = int(Fraction(duration.numerator, duration.denominator) * 500_000)
+    assert Fraction(duration.numerator, duration.denominator) == 1
+    end_us = 500_000
     plan = preflight_trim(
         TrimRequest(
-            source_path=fixture,
-            output_path=fixture.with_name("preflight-output.mp4"),
+            source_path=fixture.path,
+            output_path=tmp_path / "preflight-output.mp4",
             start_time_us=0,
             end_time_us=max(1, end_us),
         ),
@@ -962,37 +960,39 @@ def test_real_ffprobe_to_preflight_integration() -> None:
     assert plan.actual_strategy == TrimStrategy.REENCODE
 
 
-def test_real_smartphone_ffprobe_preflight_from_video_presentation_start() -> None:
-    fixture = local_fixture_or_skip(
-        Path(__file__).parents[1] / "test_media" / "smartphone_video.mp4",
-        "smartphone_video.mp4",
-    )
-    tool = media_tool_or_skip("ffprobe")
-    metadata = ffprobe.inspect_media(fixture, tool_info=tool)
+def test_real_vfr_ffprobe_preflight_from_video_presentation_start(tmp_path: Path) -> None:
+    tools = fixtures.verified_media_tools()
+    fixture = fixtures.offset_vfr_av(tmp_path, *tools)
+    tool = tools[1]
+    metadata = ffprobe.inspect_media(fixture.path, tool_info=tool)
     video = metadata.video_streams[0]
     plan = preflight_trim(
         TrimRequest(
-            source_path=fixture,
-            output_path=fixture.with_name("smartphone-preflight-output.mp4"),
-            start_time_us=0,
+            source_path=fixture.path,
+            output_path=tmp_path / "vfr-preflight-output.mp4",
+            start_time_us=100_000,
             end_time_us=1_000_000,
         ),
         tool_info=tool,
     )
     assert video.start_time_seconds_exact is not None
-    assert plan.absolute_start_seconds == video.start_time_seconds_exact
+    assert Fraction(video.start_time_seconds_exact.numerator, video.start_time_seconds_exact.denominator) == 2
+    assert Fraction(plan.absolute_start_seconds.numerator, plan.absolute_start_seconds.denominator) == Fraction(21, 10)
+    assert Fraction(plan.absolute_end_seconds.numerator, plan.absolute_end_seconds.denominator) == Fraction(3)
     assert plan.video_stream_index == video.index
     assert plan.selected_video.width == video.width
     assert plan.audio_stream_index == metadata.audio_streams[0].index
 
+    assert video.start_pts is not None and video.duration_ts is not None
+    assert metadata.start_time_seconds_exact is not None and metadata.duration_seconds_exact is not None
     video_duration = Fraction(video.duration_ts) * Fraction(
         video.time_base.numerator, video.time_base.denominator
     )
     last_representable_end_us = (video_duration.numerator * 1_000_000) // video_duration.denominator
     exact_boundary_plan = preflight_trim(
         TrimRequest(
-            source_path=fixture,
-            output_path=fixture.with_name("smartphone-end-boundary.mp4"),
+            source_path=fixture.path,
+            output_path=tmp_path / "vfr-end-boundary.mp4",
             start_time_us=0,
             end_time_us=last_representable_end_us,
         ),
@@ -1003,8 +1003,8 @@ def test_real_smartphone_ffprobe_preflight_from_video_presentation_start() -> No
     with pytest.raises(MediaToolError, match="video coverage"):
         preflight_trim(
             TrimRequest(
-                source_path=fixture,
-                output_path=fixture.with_name("smartphone-past-end.mp4"),
+                source_path=fixture.path,
+                output_path=tmp_path / "vfr-past-end.mp4",
                 start_time_us=0,
                 end_time_us=last_representable_end_us + 1,
             ),
@@ -1018,15 +1018,15 @@ def test_real_smartphone_ffprobe_preflight_from_video_presentation_start() -> No
     video_origin = Fraction(video.start_pts) * Fraction(
         video.time_base.numerator, video.time_base.denominator
     )
-    container_relative_end_us = (
-        (container_duration - video_origin).numerator * 1_000_000
-        // (container_duration - video_origin).denominator
-    )
+    container_start = Fraction(metadata.start_time_seconds_exact.numerator, metadata.start_time_seconds_exact.denominator)
+    container_relative_end = container_start + container_duration - video_origin
+    assert container_relative_end > video_duration
+    container_relative_end_us = (container_relative_end * 1_000_000) // 1
     with pytest.raises(MediaToolError, match="video coverage"):
         preflight_trim(
             TrimRequest(
-                source_path=fixture,
-                output_path=fixture.with_name("smartphone-container-end.mp4"),
+                source_path=fixture.path,
+                output_path=tmp_path / "vfr-container-end.mp4",
                 start_time_us=0,
                 end_time_us=container_relative_end_us,
             ),

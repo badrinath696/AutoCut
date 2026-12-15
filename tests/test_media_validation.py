@@ -1,16 +1,17 @@
 from __future__ import annotations
 
 import os
+from itertools import pairwise
 from pathlib import Path
 
+import media_fixtures as fixtures
 import pytest
-
 from media_tool_capabilities import (
     encoders_or_skip,
-    local_fixture_or_skip,
     media_tool_or_skip,
 )
-from app.media_tools import discovery
+
+from app.media_tools import discovery, validation
 from app.media_tools.models import (
     AudioStreamMetadata,
     MediaMetadata,
@@ -19,7 +20,7 @@ from app.media_tools.models import (
     ToolInfo,
     VideoStreamMetadata,
 )
-from app.media_tools.process import MediaToolError, MediaToolErrorCategory
+from app.media_tools.process import MediaToolError, MediaToolErrorCategory, run_process
 from app.media_tools.validation import (
     MediaRole,
     MediaValidationCode,
@@ -28,8 +29,6 @@ from app.media_tools.validation import (
     MediaValidationResult,
     validate_media,
 )
-from app.media_tools import validation
-from app.media_tools.process import run_process
 
 
 def _video(*, attached: bool = False, **updates: object) -> VideoStreamMetadata:
@@ -604,14 +603,10 @@ def test_validation_issue_codes_keep_stable_string_serialization() -> None:
     assert issue.model_dump(mode="json")["code"] == "FILE_NOT_FOUND"
 
 
-def test_real_ffprobe_inspects_local_fixture() -> None:
-    fixture = local_fixture_or_skip(
-        Path(__file__).parents[1] / "test_media" / "normal_video.mp4",
-        "normal_video.mp4",
-    )
-    tool = media_tool_or_skip("ffprobe")
-
-    result = validate_media(MediaValidationRequest(path=fixture))
+def test_real_ffprobe_inspects_synthetic_av_fixture(tmp_path: Path) -> None:
+    tools = fixtures.verified_media_tools()
+    fixture = fixtures.landscape_av(tmp_path, *tools)
+    result = validate_media(MediaValidationRequest(path=fixture.path), tool_info=tools[1])
 
     assert result.is_valid, result.errors
     assert result.metadata is not None
@@ -739,40 +734,19 @@ def test_real_ffprobe_attached_picture_plus_audio(tmp_path: Path) -> None:
     ]
 
 
-def test_real_ffprobe_vfr_fixture_when_available() -> None:
-    fixture = local_fixture_or_skip(
-        Path(__file__).parents[1] / "test_media" / "smartphone_video.mp4",
-        "smartphone_video.mp4 (VFR)",
-    )
-    ffprobe_tool = media_tool_or_skip("ffprobe")
-
+def test_real_ffprobe_vfr_fixture(tmp_path: Path) -> None:
+    tools = fixtures.verified_media_tools()
+    fixture = fixtures.offset_vfr_av(tmp_path, *tools)
     result = validate_media(
-        MediaValidationRequest(path=fixture, role=MediaRole.REFERENCE_VIDEO)
+        MediaValidationRequest(path=fixture.path, role=MediaRole.REFERENCE_VIDEO), tool_info=tools[1]
     )
 
     assert result.is_valid
     assert result.metadata is not None and result.metadata.video_streams
     stream = result.metadata.video_streams[0]
-    probe = run_process(
-        [
-            ffprobe_tool.executable_path or "ffprobe",
-            "-v",
-            "error",
-            "-select_streams",
-            "v:0",
-            "-show_entries",
-            "frame=best_effort_timestamp",
-            "-read_intervals",
-            "%+#20",
-            "-of",
-            "csv=p=0",
-            str(fixture),
-        ]
-    )
-    assert probe.exit_code == 0, probe.stderr
-    frame_pts = [int(value) for value in probe.stdout.splitlines() if value.strip()]
+    frame_pts = fixture.frame_pts  # decoded FFprobe frame timestamps in seconds
     pts_deltas = {
-        right - left for left, right in zip(frame_pts, frame_pts[1:])
+        right - left for left, right in pairwise(frame_pts)
     }
     assert len(frame_pts) > 2
     assert len(pts_deltas) > 1

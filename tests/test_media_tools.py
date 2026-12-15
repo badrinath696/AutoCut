@@ -5,15 +5,16 @@ import os
 import subprocess
 import sys
 import threading
+from fractions import Fraction
 from pathlib import Path
 
+import media_fixtures as fixtures
 import pytest
-
 from media_tool_capabilities import (
     encoders_or_skip,
-    local_fixture_or_skip,
     media_tool_or_skip,
 )
+
 from app.media_tools import discovery, ffprobe, process
 from app.media_tools.models import (
     AudioStreamMetadata,
@@ -25,11 +26,6 @@ from app.media_tools.models import (
     VideoStreamMetadata,
 )
 from app.media_tools.process import MediaToolError, MediaToolErrorCategory, run_process
-
-ROOT = Path(__file__).parents[1]
-FIXTURES = ROOT / "test_media"
-NORMAL_VIDEO = FIXTURES / "normal_video.mp4"
-SMARTPHONE_VIDEO = FIXTURES / "smartphone_video.mp4"
 
 
 def _result(
@@ -796,11 +792,11 @@ def test_real_tool_identity_and_version(name: str) -> None:
     assert tool.version is not None and tool.version.lower().startswith(f"{name} version ")
 
 
-def test_real_ffprobe_normal_fixture() -> None:
-    fixture = local_fixture_or_skip(NORMAL_VIDEO, "normal_video.mp4")
-    tool = media_tool_or_skip("ffprobe")
-    metadata = ffprobe.inspect_media(fixture, tool_info=tool)
-    assert metadata.video_streams[0].width == 848
+def test_real_ffprobe_normal_fixture(tmp_path: Path) -> None:
+    tools = fixtures.verified_media_tools()
+    fixture = fixtures.landscape_av(tmp_path, *tools)
+    metadata = ffprobe.inspect_media(fixture.path, tool_info=tools[1])
+    assert metadata.video_streams[0].width == 160
     assert metadata.audio_streams
 
 
@@ -930,32 +926,16 @@ def test_directory_path_is_not_accepted_as_media(tmp_path: Path) -> None:
     assert error.value.path == str(directory)
 
 
-def test_real_ffprobe_smartphone_vfr_and_nonzero_pts() -> None:
-    fixture = local_fixture_or_skip(SMARTPHONE_VIDEO, "smartphone_video.mp4")
-    tool = media_tool_or_skip("ffprobe")
-    metadata = ffprobe.inspect_media(fixture, tool_info=tool)
+def test_real_ffprobe_vfr_and_nonzero_pts(tmp_path: Path) -> None:
+    tools = fixtures.verified_media_tools()
+    fixture = fixtures.offset_vfr_av(tmp_path, *tools)
+    metadata = ffprobe.inspect_media(fixture.path, tool_info=tools[1])
     stream = metadata.video_streams[0]
-    assert stream.start_pts == 1116
-    assert stream.duration_ts == 364451
-    assert stream.time_base == RationalValue(numerator=1, denominator=90000)
+    assert stream.start_pts is not None
+    time_base = Fraction(stream.time_base.numerator, stream.time_base.denominator)
+    assert time_base * stream.start_pts == Fraction(2)
+    assert stream.duration_ts is not None
+    assert time_base * stream.duration_ts == Fraction(1)
     assert stream.average_frame_rate != stream.frame_rate
-
-    result = run_process(
-        [
-            tool.executable_path or "ffprobe",
-            "-v",
-            "error",
-            "-select_streams",
-            "v:0",
-            "-show_entries",
-            "frame=best_effort_timestamp",
-            "-read_intervals",
-            "%+#20",
-            "-of",
-            "csv=p=0",
-            str(fixture),
-        ]
-    )
-    pts = [int(value) for value in result.stdout.splitlines() if value.strip()]
-    assert pts[0] == 1116
-    assert len(set(right - left for left, right in zip(pts, pts[1:]))) > 1
+    assert fixture.frame_pts[0] == Fraction(2)
+    assert len({right - left for left, right in zip(fixture.frame_pts, fixture.frame_pts[1:])}) > 1

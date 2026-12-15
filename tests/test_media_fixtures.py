@@ -166,6 +166,39 @@ def test_positive_timestamp_recipe_preserves_exact_offset(
     assert fixture.frame_pts == expected_pts
 
 
+def test_offset_vfr_av_recipe_preserves_timing_and_streams(
+    tmp_path: Path, media_tools: tuple[ToolInfo, ToolInfo]
+) -> None:
+    fixture = fixtures.offset_vfr_av(tmp_path, *media_tools)
+    video = fixture.metadata.video_streams[0]
+    audio = fixture.metadata.audio_streams[0]
+    assert fixture.frame_pts == (Fraction(2), Fraction(11, 5), Fraction(5, 2), Fraction(29, 10))
+    assert tuple(b - a for a, b in zip(fixture.frame_pts, fixture.frame_pts[1:])) == (
+        Fraction(1, 5), Fraction(3, 10), Fraction(2, 5)
+    )
+    assert video.start_time_seconds_exact is not None
+    assert Fraction(video.start_time_seconds_exact.numerator, video.start_time_seconds_exact.denominator) == 2
+    assert audio.sample_rate_hz == 48_000
+    assert video.duration_seconds_exact is not None and audio.duration_seconds_exact is not None
+    assert Fraction(video.duration_seconds_exact.numerator, video.duration_seconds_exact.denominator) < Fraction(
+        audio.duration_seconds_exact.numerator, audio.duration_seconds_exact.denominator
+    )
+    assert audio.start_pts is not None and audio.duration_ts is not None
+    assert fixture.metadata.start_time_seconds_exact is not None
+    assert fixture.metadata.duration_seconds_exact is not None
+    audio_base = Fraction(audio.time_base.numerator, audio.time_base.denominator)
+    audio_start = audio.start_pts * audio_base
+    audio_end = audio_start + audio.duration_ts * audio_base
+    container_start = Fraction(fixture.metadata.start_time_seconds_exact.numerator,
+                               fixture.metadata.start_time_seconds_exact.denominator)
+    container_end = container_start + Fraction(fixture.metadata.duration_seconds_exact.numerator,
+                                                fixture.metadata.duration_seconds_exact.denominator)
+    assert audio_start < Fraction(2) < Fraction(3) < audio_end
+    # FFprobe reports container decimal times to microsecond precision.
+    assert abs(container_start - audio_start) <= Fraction(1, 2_000_000)
+    assert abs(container_end - audio_end) <= Fraction(1, 2_000_000)
+
+
 @pytest.mark.parametrize("name", ["../escape.mp4", "nested/file.mp4", "", ".", "..", "bad:name.mp4", "trailing. "])
 def test_output_helper_rejects_non_filename_paths(tmp_path: Path, name: str) -> None:
     with pytest.raises(AssertionError, match="one relative filename"):
