@@ -65,3 +65,14 @@ There is no requirement for mandatory cloud, GPU, distributed services, model tr
 ## Future only
 
 Object removal, upscaling, translation or dubbing, advanced denoising and effects, motion graphics and multicamera require separate feasibility, hardware, license, privacy and UX review.
+
+## Workflow acceptance examples
+
+| Input | Expected behaviour within the declared profile |
+|---|---|
+| Footage alone | Generate a candidate using source evidence. Missing narration, music or reference must not prevent this path. |
+| Footage and voice-over | Associate narration spans with visual selections. Flag gaps where required coverage cannot be established. |
+| Footage and reference | Use supported reference observations to guide the cut. Only separately designated source assets may contribute output content. |
+| Combined inputs | Respect accepted decisions and explicit project constraints. Surface incompatible requests and seek a decision before changing protected work. |
+
+These are future acceptance examples. The policy for editing narration, the supported input combinations and the quality rubric still require milestone decisions.

@@ -54,3 +54,7 @@ Minimum and recommended system requirements have not yet been established.
 They will be documented only after testing representative workflows on different hardware configurations.
 
 Performance claims must include the tested hardware, software versions, media characteristics and processing settings.
+
+## Hardware through v1 and beyond
+
+Use the 8 GB Windows machine without a dedicated GPU as the initial v1 target. Report tool versions, fixture properties, peak memory, temporary disk usage, processing time, cancellation latency and relevant preview behaviour. An unmeasured capability remains unverified. Keep resource budgets configurable. Later evaluation can use larger memory, local GPU acceleration or separately approved remote compute. Never silently move a local job to a remote provider.

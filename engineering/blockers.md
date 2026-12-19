@@ -23,3 +23,9 @@ Track approved resolutions in the relevant task record and update this register
 when evidence changes. Concatenation Plan Task 3 is the next application
 implementation candidate after AC-HARNESS-008, subject to separate human
 authorization. This register does not authorize implementation or resolve policy.
+
+## Follow-up work and boundaries
+
+The [Task 3 design](tasks/AC-HARNESS-009.md) settles the staging dimensions and native platform policy. Implementation, native verification and production numeric limits remain open. Before production evidence adapters, investigate cancellation near EOF, process waiting and finalization. Treat those windows as review findings pending reproduction. Evaluate trim result overlap before adding callers. Consider lifecycle and publication reuse under separate regression-tested tasks. Keep all of this maintenance outside 009.
+
+The project tree snapshot in `project_structure.txt` is historical and incomplete. Use actual tracked paths. Decide separately whether to refresh or retire that snapshot.

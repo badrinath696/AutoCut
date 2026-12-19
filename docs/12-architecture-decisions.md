@@ -30,9 +30,13 @@
 
 These decisions define product direction, not implemented functionality. Profile schema, measurable reference metrics, influence controls, cache keys and evaluation criteria remain to be designed before implementation.
 
+## Related planning decisions
+
+The [evolution register](evolution.md) supplements these ADRs. Existing accepted text remains in force.
+
 ## Open questions for review
 1. Project portability: path references or managed copies; relinking when drives move?
-2. Python version supporting dependency and packager set? 3.14 may lack wheels.
+2. CPython 3.14.3 is verified for development. Which future dependencies, wheels and packager combinations can be distributed?
 3. UI: PySide6 vs native/other, licensing/accessibility?
 4. Fixed/rational sequence rate; VFR PTS mapping?
 5. Narration coverage with pauses, edited speech, natural audio?

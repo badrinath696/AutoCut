@@ -1,6 +1,6 @@
 # Current development status
 
-**Last updated** 15 December 2026
+**Implementation snapshot** 15 December 2026
 
 AutoCut is an AI-first video editor in development. The initial implementation targets interviews, podcasts and talking-head footage. The goal is an editable first draft from source footage and optional B-roll, voice-over, music and reference material, followed by user review and refinement. Source-led, voice-over-led and reference-guided workflows are intended directions, subject to milestone decisions. Reference analysis is independent of source analysis and reference input is optional.
 
@@ -49,3 +49,7 @@ Audio and speech analysis, scene and visual analysis, reference profiles, editin
 - Bounded subprocess cleanup does not guarantee termination of descendants that retain pipe handles. A blocked reader may finish later. Callback execution is synchronous.
 - Windows symlink verification requires the relevant privilege. Strict mode fails when it is unavailable. Ubuntu FFmpeg packages and hosted runner images can change.
 - Static-analysis findings remain. FFmpeg build and codec licensing require review before distribution. Packaging, release criteria, representative hardware measurements and product features remain outstanding.
+
+## Reconstruction checkpoint • 19 December 2026
+
+The [harness acceptance](../engineering/baseline.md) is complete at `b874898`. v0.1 remains in progress. [Task 3 staging](../engineering/tasks/AC-HARNESS-009.md) has an approved design only. Production concatenation stays disabled. General rendering remains separate. The [evolution register](evolution.md) records approved planning principles. No demonstration, research feature or release is certified by this update.

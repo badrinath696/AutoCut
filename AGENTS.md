@@ -75,3 +75,7 @@ Product scope, architecture trade-offs, dependencies, cloud use and license-sens
 ## Documentation writing style
 
 Use clear, natural English and necessary technical terms. Prefer direct, practical explanations. Avoid marketing language, generic AI phrasing, needless jargon and repetition. Explain component purpose and boundaries. Clearly distinguish implemented, tested, planned and undecided functionality. Never invent implementation details, test results, performance claims or capabilities. Keep documentation consistent with code and accepted decisions.
+
+## Handoff after harness acceptance
+
+Read [the engineering baseline](engineering/baseline.md), [blockers](engineering/blockers.md) and [evolution register](docs/evolution.md) together. Check the actual revision before using historical results. A design approval permits planning only. Obtain scope-specific authorization before implementation or experiments. The next candidate is [009 staging](engineering/tasks/AC-HARNESS-009.md). Keep unrelated cleanup and research out of its scope.

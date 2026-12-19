@@ -30,3 +30,18 @@ Directional roadmap for automatic interview editing, core reference-guided editi
 - Local processing remains the default; cloud is optional and requires disclosure and consent.
 - Every release needs bounded requirements, measurable acceptance, tests and risk, license and resource review.
 - Planned milestones are not implementation claims. See [Current Development Status](current-status.md).
+
+## Integration checkpoints
+
+These checkpoints guide separately authorized investigations. They do not expand release scopes or bypass [concatenation gates](versions/v0.1-concatenation-implementation-plan.md).
+
+| Point | Earliest dependency | Demonstration and stopping condition |
+|---|---|---|
+| A | Existing standalone trim | Inspect a permitted input, trim one interval and compare source hashes and the scoped QC report. No AI claim. |
+| B | Accepted compatible concatenation path | Render ordered whole fixtures A, B, C. Remove B from a structured candidate and regenerate A, C. Verify decoded order, unchanged sources and recoverable original decisions. Stop on missing evidence. |
+| C | v0.2 observations and approved interval rendering | Map timestamped suggestions to sources. Review proposed changes and confirm no speech disappears without approval. Keep this outside v0.2. |
+| D | Sufficient narrative evidence, limited ranking, validated decisions and rendering | Generate a small source-only interview draft, inspect reasons, correct one interval and verify unaffected decisions. Evaluate meaning against a predeclared rubric. This requires some later capabilities and cannot certify v0.7. |
+
+T3 staging depends on T1. T4 parsing depends on T1 and T2. T5 needs T4 and timing decisions. T6 brings T3–T5 together with the approved resource and output policies. T7 execution, T8 QC and T9 real-tool acceptance retain all plan gates. T10 general rendering has a separate approval boundary. An early representation may precede the v0.9 UI. Source-only selection can be investigated without waiting for the reference profile.
+
+Use [release acceptance](release-acceptance.md) before interpreting any checkpoint as product evidence. Optional compute and collaboration may be evaluated independently after v1 without committing either to a release.

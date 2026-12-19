@@ -61,3 +61,9 @@ Timeline edits are non-destructive project and EDL changes. Moving a trim bounda
 Deterministic code handles parsing, timestamps, validation and rendering. Models provide evidence and candidates, not unchecked commands. Parse, validate and allowlist model output. Never execute model-generated shell text. Preserve reasons and provenance for editing decisions. Keep stages bounded and observable, and sequence heavy work as needed for the target hardware. SQLite is proposed for metadata, not media blobs. Cache keys include source identity, settings and tool, model or profile versions. Cloud is optional, disclosed and consent-based; local mode remains supported.
 
 Source-copy versus reference policies, relinking, project portability, schema migrations, cancellation and crash recovery remain open decisions. No service fleet is planned; keep the application local-first unless demonstrated requirements justify a change.
+
+## Evolution across application boundaries
+
+Keep one Windows application. Introduce each responsibility when a concrete workflow needs it. The coordinator owns job lifetime and resource use. The project owns accepted edits. Adapters produce evidence and candidates. A validator checks candidate constraints before acceptance, then checks the selected revision against the output profile before rendering. Only controlled application operations can publish outputs.
+
+A change of analysis model should affect its adapter and dependent evidence. An export-profile change should leave the accepted edit intact. See [evolution decisions](evolution.md) and [timeline semantics](06-edit-decision-list.md).

@@ -2,7 +2,8 @@
 
 ## Scope
 
-- Status `review_required`
+- Historical status at task creation `review_required`
+- Subsequent outcome • accepted by owner and integrated by fast-forward. See the [baseline](../baseline.md) for both hosted runs.
 - Objective and rationale — exercise the existing verification-driven workflow
   before handing off application development.
 - Starting commit `add2e379f852e4ff35e7e67b96f66f467da5180e`, after AC-HARNESS-007.
@@ -18,8 +19,7 @@
 
 The user authorized this documentation and acceptance exercise. Check the positive
 checkpoint and all ten negative scenarios. Independent review and hosted CI
-remain separate requirements for verified status. No commit, push or merge is
-authorized by this task.
+remain separate requirements for verified status. The original exercise did not itself authorize a commit, push or merge.
 
 ## Evidence
 
@@ -117,7 +117,6 @@ concatenation stays disabled.
 
 ## Remaining limitations
 
-Independent review and hosted CI for 008 remain pending. No merge or branch
-protection was verified. Subprocess-tree containment, filesystem races,
+The earlier pending CI note was superseded by the [integrated checkpoint](../baseline.md). No separate independent review artifact for 008 or branch-protection configuration is asserted here. Subprocess-tree containment, filesystem races,
 licensing review and static-analysis debt remain as recorded in the
 [blocker register](../blockers.md).

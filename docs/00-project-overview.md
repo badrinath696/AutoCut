@@ -57,3 +57,7 @@ Editing decisions remain separate from video rendering so a proposed edit can be
 ## Scope boundaries
 
 Advanced color grading, compositing, object removal, upscaling, dubbing and complex motion graphics are future possibilities, not initial requirements. AutoCut does not target feature parity with professional editing software.
+
+## What a first draft should let an editor do
+
+An editor should be able to start with footage alone, inspect why an excerpt was chosen, change one selection and regenerate the result without losing unrelated accepted work. Interviews provide the initial test material. Other footage remains within the longer-term product direction. The [release gates](release-acceptance.md) describe how to assess progress.

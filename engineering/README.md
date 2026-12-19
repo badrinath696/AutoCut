@@ -96,3 +96,7 @@ Desired future main-branch protections include required Windows and Ubuntu CI
 checks, independent review and human-controlled merging. These are proposed
 controls. Their repository settings have not been verified here. No settings
 changes are made by this workflow document.
+
+## Decision and evidence ownership
+
+The owner sets product scope and authorizes implementation and integration separately. Record the decision, applicable revision, exclusions, independent evidence and any remaining blocker in the task record. Link [approved evolution decisions](../docs/evolution.md) and scope-specific contracts. The newest verified evidence determines implementation status. Escalate contradictions before changing an accepted contract. A model recommendation or CI pass cannot grant approval.

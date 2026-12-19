@@ -41,3 +41,9 @@ See [Trim workflow](trim-workflow.md) for the check-to-unlink limitation and
 Reference scenes, audio and dialogue are not output content unless separately imported as source or supporting media.
 
 Sources of truth: user media and accepted edits. Frames/descriptors/embeddings/probe results are derived; renders/reports are outputs. Cache keys include source identity/fingerprint, settings and tool/model version. Avoid full-video RAM loads. Record stage state, I/O, warnings and safe errors; failed stages must not validate downstream artifacts. Recovery policy remains open. Data stays local; future remote inference requires opt-in/disclosure/local mode.
+
+## Regeneration after edits
+
+Keep the accepted revision while computing a candidate. Identify analysis inputs by asset version, time span, settings and producer version. Record which evidence a candidate used. Invalidate affected results after changes and reject stale results arriving for a superseded revision.
+
+A transcript correction can affect narrative ranking while leaving an unchanged visual catalogue usable. A replacement reference can invalidate pacing suggestions while leaving source speech intact. Mark unresolved dependencies for review. Revalidate before acceptance and keep previous accepted work recoverable.

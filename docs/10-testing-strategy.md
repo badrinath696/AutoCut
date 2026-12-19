@@ -6,3 +6,9 @@ Unit: timestamp conversion, parsing, scoring constraints, EDL rules, cache keys,
 Fixtures include multiple resolutions/rates, portrait/landscape, no audio, VFR, very short clips, long VO, mixed codecs/containers, silence/no speech, corrupt/truncated, missing asset, duplicates, known-good renders. Track rights; large media may stay outside Git.
 
 Exit code alone is insufficient. Probe streams/codecs/dimensions/rate/timebase/duration/timestamps/audio/sync and profile; verify expected content/coverage with deterministic markers where feasible. Record tool version and safe diagnostics. Default tests need no model download. Benchmark claims state hardware/settings/fixtures.
+
+## Evidence required at operation boundaries
+
+Record required and optional checks separately. Report passed, failed and unavailable observations with their reasons. Metadata, decoded frames and samples, timeline order and editorial constraints answer different questions. A required check without supporting evidence cannot authorize a successful publication. Preserve the existing scoped trim contract. Its metadata pass leaves unmeasured properties unverified.
+
+Before a production adapter relies on incremental processes, test cancellation around stdout EOF, waiting, reader cleanup, finalization and successful return. Include slow consumers, deadline expiry and simultaneous failures. Specify which outcome takes precedence and verify that secondary cleanup errors leave the primary cause visible. See [acceptance groups](release-acceptance.md).

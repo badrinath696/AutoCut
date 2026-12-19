@@ -61,3 +61,7 @@ Planned: concatenation, general rendering, audio extraction/transcription, scene
 ## Note
 
 AutoCut is still being developed. Supported formats, system requirements and performance will be documented as they are implemented and tested. The project license has not yet been selected.
+
+## Engineering status and direction
+
+The current application supports media inspection and standalone trimming. Follow [current status](docs/current-status.md) for working features, the [roadmap](docs/11-development-roadmap.md) for planned releases and the [evolution decisions](docs/evolution.md) for design constraints. A generated, editable interview draft remains a product goal.

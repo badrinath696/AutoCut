@@ -1,6 +1,17 @@
 # Accepted engineering baseline
 
-## Checkpoint
+## Integrated harness checkpoint • 15 December 2026
+
+The owner fast-forwarded main from `03112689aedd18d6e3393a459851718232ed1f88` to [b874898](https://github.com/badrinath696/AutoCut/commit/b8748989b3fedee2926181e90defeb2dba6995cc). The owner reported a clean working tree. The acceptance branch [run](https://github.com/badrinath696/AutoCut/actions/runs/49548802477) and [main run 7](https://github.com/badrinath696/AutoCut/actions/runs/49549645440) succeeded at that revision.
+
+| Main job | Tests | Non-blocking diagnostics per job |
+|---|---|---|
+| [Windows 2025](https://github.com/badrinath696/AutoCut/actions/runs/49549645440/job/152560105586) | 581 passed | 59 Ruff findings, 16 mypy errors across six application files |
+| [Ubuntu 24.04](https://github.com/badrinath696/AutoCut/actions/runs/49549645440/job/152560106215) | 580 passed, one Windows junction skip | 59 Ruff findings, 16 mypy errors across six application files |
+
+Required tests and media and symlink capability checks remain blocking. The owner accepted the harness. These results apply only to the linked revision. They do not certify later documentation, staging or general rendering.
+
+## Earlier checkpoints
 
 The accepted documentation checkpoint is
 `cac9877791831db58d487e74cba32b1c95a0b3bd`. The
@@ -21,8 +32,7 @@ and application mypy reported 16 errors in six files. Both diagnostics remain
 non-blocking. The remote-tracking reflog records an update by push to this
 revision. The user confirmed the push and acceptance. No merge is recorded here.
 
-AC-HARNESS-008 local acceptance evidence is in its task record. Hosted CI for
-that task remains pending.
+The [008 task record](tasks/AC-HARNESS-008.md) retains the local exercise. See the integrated checkpoint above for subsequent hosted evidence.
 
 ## Accepted checkpoints
 
