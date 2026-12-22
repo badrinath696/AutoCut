@@ -1,0 +1,317 @@
+import json
+import wave
+from fractions import Fraction
+
+import pytest
+from media_tool_capabilities import media_tool_or_skip
+
+from app.media_tools.decoded_evidence import (
+    EvidenceJob,
+    EvidenceResourceError,
+    FrameAccumulator,
+)
+from app.media_tools.evidence import EvidencePhase, EvidenceTimeline
+from app.media_tools.process import run_process
+from app.media_tools.resources import (
+    ResourceBudget,
+    ResourceBudgetTracker,
+    ResourceDimension,
+    ResourceLimit,
+    ResourceLimitExceededError,
+)
+
+
+def test_real_video(tmp_path):
+    ffmpeg = media_tool_or_skip("ffmpeg").executable_path
+    ffprobe = media_tool_or_skip("ffprobe").executable_path
+    path = tmp_path / "video.mkv"
+    result = run_process(
+        [
+            ffmpeg,
+            "-nostdin",
+            "-v",
+            "error",
+            "-n",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=32x24:r=25:d=0.12",
+            "-c:v",
+            "ffv1",
+            "-threads",
+            "1",
+            path,
+        ]
+    )
+    assert result.exit_code == 0
+    tracker = ResourceBudgetTracker(
+        ResourceBudget(
+            limits=tuple(
+                ResourceLimit(dimension=d, maximum=10000000) for d in ResourceDimension
+            )
+        )
+    )
+    accumulator = FrameAccumulator(
+        0, "video", Fraction(1, 1000), timeline=EvidenceTimeline.PER_CLIP_PRESENTATION
+    )
+    outcome = EvidenceJob(tracker).collect(
+        ffprobe, path, accumulator, EvidencePhase.INPUT_PREFLIGHT
+    )
+    assert outcome.is_complete, outcome.diagnostics
+    assert outcome.value.frame_count == 3
+    assert (outcome.value.first_pts, outcome.value.last_pts) == (0, 80)
+    assert Fraction(
+        outcome.value.endpoint.seconds.numerator,
+        outcome.value.endpoint.seconds.denominator,
+    ) == Fraction(3, 25)
+    wrong_base = EvidenceJob(tracker).collect(
+        ffprobe,
+        path,
+        FrameAccumulator(
+            0, "video", Fraction(1, 25), timeline=EvidenceTimeline.PER_CLIP_PRESENTATION
+        ),
+        EvidencePhase.INPUT_PREFLIGHT,
+    )
+    assert not wrong_base.is_complete
+
+    # A later traversal shares the same deadline and cannot start a new job.
+    job = EvidenceJob(tracker)
+    job.started -= job.evidence_ms / 1000 + 1
+    with pytest.raises(EvidenceResourceError) as expired:
+        job.collect(
+            ffprobe,
+            path,
+            FrameAccumulator(
+                0,
+                "video",
+                Fraction(1, 1000),
+                timeline=EvidenceTimeline.PER_CLIP_PRESENTATION,
+            ),
+            EvidencePhase.INPUT_PREFLIGHT,
+        )
+    assert isinstance(expired.value.__cause__, ResourceLimitExceededError)
+
+
+def test_real_aac_reconciles_priming_and_padding(tmp_path):
+    # Independent FFprobe inspection of the 0.05 s fixture showed 1024
+    # priming samples and 672 trailing samples, with 2400 decoded samples.
+    ffmpeg = media_tool_or_skip("ffmpeg").executable_path
+    ffprobe = media_tool_or_skip("ffprobe").executable_path
+    path = tmp_path / "audio.m4a"
+    result = run_process(
+        [
+            ffmpeg,
+            "-nostdin",
+            "-v",
+            "error",
+            "-n",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=0.05",
+            "-c:a",
+            "aac",
+            path,
+        ]
+    )
+    assert result.exit_code == 0
+    # Independent JSON inspection precedes the adapter and checks this build's
+    # packet corrections and decoded frame sample counts.
+    packet_probe = run_process(
+        [ffprobe, "-v", "error", "-show_packets", "-of", "json", path]
+    )
+    frame_probe = run_process(
+        [ffprobe, "-v", "error", "-show_frames", "-of", "json", path]
+    )
+    packets = json.loads(packet_probe.stdout)["packets"]
+    frames = json.loads(frame_probe.stdout)["frames"]
+    corrections = [
+        side
+        for packet in packets
+        for side in packet.get("side_data_list", [])
+        if side.get("side_data_type") == "Skip Samples"
+    ]
+    assert sum(int(side["skip_samples"]) for side in corrections) == 1024
+    assert sum(int(side["discard_padding"]) for side in corrections) == 672
+    assert sum(int(frame["nb_samples"]) for frame in frames) == 2400
+    pcm = tmp_path / "decoded.pcm"
+    decoded = run_process(
+        [
+            ffmpeg,
+            "-nostdin",
+            "-v",
+            "error",
+            "-n",
+            "-i",
+            path,
+            "-ac",
+            "1",
+            "-ar",
+            "48000",
+            "-f",
+            "s16le",
+            pcm,
+        ]
+    )
+    assert decoded.exit_code == 0
+    # The decoder may retain trailing padding in raw PCM. Packet side data
+    # establishes how much is outside the presentation interval.
+    assert pcm.stat().st_size // 2 in (2400, 2400 + 672)
+    tracker = ResourceBudgetTracker(
+        ResourceBudget(
+            limits=tuple(
+                ResourceLimit(dimension=d, maximum=10000000) for d in ResourceDimension
+            )
+        )
+    )
+    audio = FrameAccumulator(
+        0,
+        "audio",
+        Fraction(1, 48000),
+        sample_rate=48000,
+        timeline=EvidenceTimeline.PER_CLIP_PRESENTATION,
+    )
+    outcome = EvidenceJob(tracker).collect(
+        ffprobe, path, audio, EvidencePhase.INPUT_PREFLIGHT
+    )
+    assert outcome.is_complete, outcome.diagnostics
+    assert outcome.value.samples == 2400
+    assert outcome.value.endpoint.seconds.numerator == 1
+    assert outcome.value.endpoint.seconds.denominator == 20
+
+
+def test_real_pcm_and_video_streams_are_separate(tmp_path):
+    ffmpeg = media_tool_or_skip("ffmpeg").executable_path
+    ffprobe = media_tool_or_skip("ffprobe").executable_path
+    path = tmp_path / "streams.nut"
+    result = run_process(
+        [
+            ffmpeg,
+            "-nostdin",
+            "-v",
+            "error",
+            "-n",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=32x24:r=25:d=0.04",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=0.04",
+            "-map",
+            "0:v",
+            "-map",
+            "1:a",
+            "-c:v",
+            "ffv1",
+            "-threads",
+            "1",
+            "-c:a",
+            "pcm_s16le",
+            path,
+        ]
+    )
+    assert result.exit_code == 0
+    metadata = run_process(
+        [ffprobe, "-v", "error", "-show_streams", "-of", "json", path]
+    )
+    streams = json.loads(metadata.stdout)["streams"]
+    assert [s["codec_type"] for s in streams] == ["video", "audio"]
+    tracker = ResourceBudgetTracker(
+        ResourceBudget(
+            limits=tuple(
+                ResourceLimit(dimension=d, maximum=10000000) for d in ResourceDimension
+            )
+        )
+    )
+    job = EvidenceJob(tracker)
+    video = job.collect(
+        ffprobe,
+        path,
+        FrameAccumulator(
+            0,
+            "video",
+            Fraction(streams[0]["time_base"]),
+            timeline=EvidenceTimeline.PER_CLIP_PRESENTATION,
+        ),
+        EvidencePhase.INPUT_PREFLIGHT,
+    )
+    assert video.is_complete and video.value.frame_count == 1
+    audio = job.collect(
+        ffprobe,
+        path,
+        FrameAccumulator(
+            1,
+            "audio",
+            Fraction(streams[1]["time_base"]),
+            sample_rate=48000,
+            timeline=EvidenceTimeline.PER_CLIP_PRESENTATION,
+        ),
+        EvidencePhase.INPUT_PREFLIGHT,
+    )
+    assert audio.is_complete, audio.diagnostics
+    assert audio.value.stream_index == 1 and audio.value.samples == 1920
+
+
+def test_real_pcm_exact_samples(tmp_path):
+    # WAV construction independently fixes the sample count and time base.
+    path = tmp_path / "pcm.wav"
+    with wave.open(str(path), "wb") as output:
+        output.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
+        output.writeframes(b"\x01\x00" * 1504)
+    ffprobe = media_tool_or_skip("ffprobe").executable_path
+    probe = run_process([ffprobe, "-v", "error", "-show_streams", "-of", "json", path])
+    stream = json.loads(probe.stdout)["streams"][0]
+    assert stream["time_base"] == "1/48000" and int(stream["sample_rate"]) == 48000
+    budget = ResourceBudgetTracker(
+        ResourceBudget(
+            limits=tuple(
+                ResourceLimit(dimension=d, maximum=10000000) for d in ResourceDimension
+            )
+        )
+    )
+    result = EvidenceJob(budget).collect(
+        ffprobe,
+        path,
+        FrameAccumulator(
+            0,
+            "audio",
+            Fraction(1, 48000),
+            sample_rate=48000,
+            timeline=EvidenceTimeline.PER_CLIP_PRESENTATION,
+        ),
+        EvidencePhase.INPUT_PREFLIGHT,
+    )
+    assert result.is_complete, result.diagnostics
+    assert result.value.samples == 1504
+    assert Fraction(
+        result.value.endpoint.seconds.numerator,
+        result.value.endpoint.seconds.denominator,
+    ) == Fraction(1504, 48000)
+
+
+def test_real_probe_rejects_corrupt_media(tmp_path):
+    path = tmp_path / "corrupt.mkv"
+    path.write_bytes(b"not a media file")
+    ffprobe = media_tool_or_skip("ffprobe").executable_path
+    budget = ResourceBudgetTracker(
+        ResourceBudget(
+            limits=tuple(
+                ResourceLimit(dimension=d, maximum=10000000) for d in ResourceDimension
+            )
+        )
+    )
+    result = EvidenceJob(budget).collect(
+        ffprobe,
+        path,
+        FrameAccumulator(
+            0,
+            "video",
+            Fraction(1, 1000),
+            timeline=EvidenceTimeline.PER_CLIP_PRESENTATION,
+        ),
+        EvidencePhase.INPUT_PREFLIGHT,
+    )
+    assert not result.is_complete and result.value is None
+    assert result.diagnostics[0].phase == EvidencePhase.INPUT_PREFLIGHT

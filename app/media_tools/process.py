@@ -292,6 +292,8 @@ def run_process_incremental(
     resource_tracker: ResourceBudgetTracker,
     cancel_event: threading.Event | None = None,
     finalize_consumer: Callable[[], None] | None = None,
+    deadline_monotonic: float | None = None,
+    deadline_check: Callable[[], None] | None = None,
     cwd: str | Path | None = None,
     hide_console: bool = False,
 ) -> IncrementalProcessResult:
@@ -308,6 +310,8 @@ def run_process_incremental(
         raise MediaToolError(MediaToolErrorCategory.INVALID_ARGUMENT, "resource_tracker is required")
     command = _validated_command(args)
     started = time.monotonic()
+    if deadline_monotonic is not None and not math.isfinite(deadline_monotonic):
+        raise MediaToolError(MediaToolErrorCategory.INVALID_ARGUMENT, "Invalid deadline", command=command)
     budget = resource_tracker.budget
     try:
         timeout_ms = budget.maximum_for(ResourceDimension.FFPROBE_PROCESS_MS)
@@ -328,6 +332,10 @@ def run_process_incremental(
     reader_errors: list[BaseException] = []
     stderr_lock = threading.Lock()
     readers: list[threading.Thread] = []
+    if deadline_check is not None:
+        deadline_check()
+    if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
+        raise MediaToolError(MediaToolErrorCategory.TIMEOUT, "Shared job deadline exceeded", command=command)
     try:
         child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                  stderr=subprocess.PIPE, shell=False, cwd=cwd, creationflags=flags)
@@ -336,6 +344,8 @@ def run_process_incremental(
                              f"Could not execute {command[0]}: {exc}", command=command) from exc
 
     deadline = started + timeout_ms / 1000
+    if deadline_monotonic is not None:
+        deadline = min(deadline, deadline_monotonic)
     cleanup_deadline: float | None = None
     cleanup_attempted = False
     stdout_bytes = 0
@@ -420,7 +430,18 @@ def run_process_incremental(
         raise
 
     try:
+        def check_completion() -> None:
+            if deadline_check is not None:
+                deadline_check()
+            if cancel_event is not None and cancel_event.is_set():
+                raise MediaToolError(MediaToolErrorCategory.CANCELLED, "Process was cancelled", command=command)
+            if time.monotonic() >= deadline:
+                message = "Shared job deadline exceeded" if deadline_monotonic is not None and deadline == deadline_monotonic else "Process deadline exceeded"
+                raise MediaToolError(MediaToolErrorCategory.TIMEOUT, message, command=command,
+                                     timeout_seconds=timeout_ms / 1000)
+
         while not eof:
+            check_completion()
             if cancel_event is not None and cancel_event.is_set():
                 raise MediaToolError(MediaToolErrorCategory.CANCELLED, "Process was cancelled", command=command)
             remaining = deadline - time.monotonic()
@@ -450,12 +471,14 @@ def run_process_incremental(
                 raise MediaToolError(MediaToolErrorCategory.OUTPUT_LIMIT, str(exc), command=command) from exc
             stdout_bytes += len(chunk)
             consumer(chunk)
-        try:
-            child.wait(timeout=max(0.001, deadline - time.monotonic()))
-        except subprocess.TimeoutExpired as exc:
-            raise MediaToolError(MediaToolErrorCategory.TIMEOUT,
-                                 f"Process exceeded its {timeout_ms} ms budget", command=command,
-                                 timeout_seconds=timeout_ms / 1000) from exc
+        while True:
+            check_completion()
+            try:
+                child.wait(timeout=min(_POLL_INTERVAL_SECONDS, max(0.001, deadline - time.monotonic())))
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        check_completion()
         try:
             resource_tracker.check_value(ResourceDimension.FFPROBE_PROCESS_MS,
                                          int((time.monotonic() - started) * 1000))
@@ -465,7 +488,9 @@ def run_process_incremental(
         cleanup_deadline = time.monotonic() + cleanup_ms / 1000
         cleanup_attempted = True
         for reader in readers:
-            reader.join(timeout=max(0.0, cleanup_deadline - time.monotonic()))
+            check_completion()
+            reader.join(timeout=max(0.0, min(cleanup_deadline, deadline) - time.monotonic()))
+        check_completion()
         if any(reader.is_alive() for reader in readers):
             raise MediaToolError(MediaToolErrorCategory.PROCESS_FAILED, "Output drain exceeded cleanup deadline", command=command)
         if reader_errors:
@@ -478,6 +503,7 @@ def run_process_incremental(
                                  stderr=_decode_stderr(bytes(stderr_buffer), truncated=stderr_truncated.is_set()))
         if finalize_consumer is not None:
             finalize_consumer()
+        check_completion()
         finalized = True
     except BaseException as exc:
         cleanup_errors: list[BaseException] = []
