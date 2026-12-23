@@ -92,7 +92,7 @@ def test_real_video(tmp_path):
     assert isinstance(expired.value.__cause__, ResourceLimitExceededError)
 
 
-def test_real_aac_reconciles_priming_and_padding(tmp_path):
+def test_real_aac_reconciles_priming_and_padding(tmp_path, capsys):
     # Independent FFprobe inspection of the 0.05 s fixture showed 1024
     # priming samples and 672 trailing samples, with 2400 decoded samples.
     ffmpeg = media_tool_or_skip("ffmpeg").executable_path
@@ -125,6 +125,106 @@ def test_real_aac_reconciles_priming_and_padding(tmp_path):
     )
     packets = json.loads(packet_probe.stdout)["packets"]
     frames = json.loads(frame_probe.stdout)["frames"]
+    # Diagnostic capture before original assertions so hosted logs record full evidence.
+    diag = ["=== AAC_DIAG_BEGIN ==="]
+    try:
+        for label, tool in (("ffmpeg", ffmpeg), ("ffprobe", ffprobe)):
+            ver = run_process([tool, "-version"])
+            diag.append(f"{label}_version_exit={ver.exit_code}")
+            diag.extend(f"{label}: {line}" for line in ver.stdout.splitlines()[:12])
+        stream_probe = run_process(
+            [ffprobe, "-v", "error", "-show_streams", "-show_format", "-of", "json", path]
+        )
+        stream_json = json.loads(stream_probe.stdout)
+        diag.append("streams=" + json.dumps(stream_json.get("streams", []), sort_keys=True))
+        diag.append("format=" + json.dumps(stream_json.get("format", {}), sort_keys=True))
+        diag.append(
+            "packets_json="
+            + json.dumps(
+                [
+                    {
+                        k: pkt.get(k)
+                        for k in ("stream_index", "pts", "pts_time", "dts", "duration", "duration_time", "size", "flags", "side_data_list")
+                    }
+                    for pkt in packets
+                ],
+                sort_keys=True,
+            )
+        )
+        diag.append(
+            "frames_json="
+            + json.dumps(
+                [
+                    {
+                        k: frm.get(k)
+                        for k in ("media_type", "stream_index", "pts", "pts_time", "duration", "nb_samples", "sample_rate", "side_data_list")
+                    }
+                    for frm in frames
+                ],
+                sort_keys=True,
+            )
+        )
+        diag_pcm = tmp_path / "diag_decoded.pcm"
+        diag_dec = run_process(
+            [ffmpeg, "-nostdin", "-v", "error", "-n", "-i", path, "-ac", "1", "-ar", "48000", "-f", "s16le", diag_pcm]
+        )
+        diag.append(
+            f"diag_pcm_exit={diag_dec.exit_code} diag_pcm_stderr={diag_dec.stderr!r} "
+            f"diag_pcm_samples={diag_pcm.stat().st_size // 2 if diag_pcm.exists() else None}"
+        )
+        compact_streams = run_process(
+            [ffprobe, "-v", "error", "-select_streams", "0", "-show_streams",
+             "-show_entries", "stream=index,codec_type,time_base,sample_rate:stream_disposition=:stream_tags=",
+             "-of", "compact=p=1:nk=0:escape=c", path]
+        )
+        compact_packets = run_process(
+            [ffprobe, "-v", "error", "-err_detect", "explode", "-select_streams", "0", "-show_packets",
+             "-show_entries", "packet=stream_index,pts,duration:packet_side_data=side_data_type,skip_samples,discard_padding",
+             "-of", "compact=p=1:nk=0:escape=c", path]
+        )
+        compact_frames = run_process(
+            [ffprobe, "-v", "error", "-err_detect", "explode", "-select_streams", "0", "-show_frames",
+             "-show_entries", "frame=media_type,stream_index,pts,duration,nb_samples,sample_rate:frame_side_data=",
+             "-of", "compact=p=1:nk=0:escape=c", path]
+        )
+        diag.append(f"compact_streams={compact_streams.stdout!r} stderr={compact_streams.stderr!r}")
+        diag.append(f"compact_packets={compact_packets.stdout!r} stderr={compact_packets.stderr!r}")
+        diag.append(f"compact_frames={compact_frames.stdout!r} stderr={compact_frames.stderr!r}")
+        raw_bytes = path.read_bytes()
+        atoms = {name.decode("ascii"): (name in raw_bytes) for name in (b"elst", b"edts", b"stts", b"sgpd", b"sbgp", b"iTunSMPB")}
+        diag.append(f"container_size_bytes={len(raw_bytes)} atoms={json.dumps(atoms, sort_keys=True)}")
+        trace = run_process([ffprobe, "-v", "trace", "-show_format", path])
+        trace_lines = [
+            line for line in trace.stderr.splitlines()
+            if any(k in line for k in ("elst", "edts", "stts", "sample_count", "sample_duration", "Processing st", "demuxer injecting", "skip", "discard", "duration="))
+        ]
+        diag.extend(f"trace: {line}" for line in trace_lines[:60])
+        diag_tracker = ResourceBudgetTracker(
+            ResourceBudget(
+                limits=tuple(
+                    ResourceLimit(dimension=d, maximum=10000000) for d in ResourceDimension
+                )
+            )
+        )
+        diag_audio = FrameAccumulator(
+            0,
+            "audio",
+            Fraction(1, 48000),
+            sample_rate=48000,
+            timeline=EvidenceTimeline.PER_CLIP_PRESENTATION,
+        )
+        diag_outcome = EvidenceJob(diag_tracker).collect(
+            ffprobe, path, diag_audio, EvidencePhase.INPUT_PREFLIGHT
+        )
+        diag.append(f"evidence_job_outcome={diag_outcome.model_dump_json()}")
+    except BaseException as exc:
+        diag.append(f"diag_exception={type(exc).__name__}: {exc!r}")
+        if getattr(exc, "__cause__", None) is not None:
+            diag.append(f"diag_exception_cause={type(exc.__cause__).__name__}: {exc.__cause__!r}")
+    diag.append("=== AAC_DIAG_END ===")
+    with capsys.disabled():
+        print("\n" + "\n".join(diag), flush=True)
+    print("\n".join(diag), flush=True)
     corrections = [
         side
         for packet in packets
