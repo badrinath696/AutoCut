@@ -47,7 +47,7 @@ Partial means the listed assertions do not establish the entire case.
 | T4-15 | Last 2002 plus 1001 | video_exact_endpoint_and_observer checks exact endpoint |
 | T4-16 | No final duration | missing_video_duration_and_irregular_pts checks absent endpoint |
 | T4-17 | 1024 plus 480 at 48000, origin 100 ticks | audio_sample_timeline checks 1504 and 1604/48000 |
-| T4-18 | AAC 1024 skip, 672 discard | FF test_real_aac_reconciles_priming_and_padding checks independent packet/frame counts and 2400 effective |
+| T4-18 | AAC 1024 skip and observed D06 representation (672 explicit discard or 0 discard with untrimmed 3072 decoded) | FF test_real_aac_reconciles_priming_and_padding selects the oracle from independent JSON probes and decoded PCM; positive expects complete/2400/`1/20`, contradictory expects failed/`contradictory_evidence` (`input_preflight`, `error`) |
 | T4-19 | Raw [0,3072) to [1024,2400) samples | reconciliation_applies_only_proven_corrections checks exact intervals |
 | T4-20 | Partial unknown correction | reconciliation_applies_only_proven_corrections rejects mismatched interval |
 | T4-21 | Audio gap and wrong sample rate | audio_sample_timeline and audio_rate_mismatch reject both |
@@ -73,11 +73,48 @@ Partial means the listed assertions do not establish the entire case.
 | T4-41 | Observer receives each PTS | video_exact_endpoint_and_observer and large_pts_observer_order_and_phase check count and order |
 | T4-42 | 3 FFV1 frames at 25 Hz | FF test_real_video checks count, 0/80 ticks, 3/25 endpoint and rejects wrong time base |
 | T4-43 | 1504 mono PCM samples at 48000 Hz | FF test_real_pcm_exact_samples checks sample count and exact endpoint |
-| T4-44 | AAC 1024 skip, 672 discard, 2400 effective | FF test_real_aac_reconciles_priming_and_padding checks JSON and decoded PCM |
+| T4-44 | AAC 0.05 s, 48000 Hz under D06 oracles (explicit-padding 2400 vs. contradictory untrimmed 3072) | FF test_real_aac_reconciles_priming_and_padding verifies exact stream/packet/frame/PCM evidence before asserting complete/2400/`1/20` (positive) or failed/`contradictory_evidence` (negative); unexpected shapes fail |
 | T4-45 | FFV1 plus PCM in NUT | FF test_real_pcm_and_video_streams_are_separate checks stream identities and 1920 audio samples |
 | T4-46 | Existing resource and process contracts | Existing resource, evidence and P suites |
 | T4-47 | Existing metadata, trim and staging | Codex ran suitable media regression files, full suite requires owner native run |
 | T4-48 | No production concat or publication | Changed-file inventory and source inspection: changes are confined to the runner, internal adapter, tests and task records; existing production QC callers are unchanged. Owner command rechecks the exact inventory; no duplicate test needed for this scope check |
+
+## D06 AAC oracle reconciliation (frozen before editing test code)
+
+Diagnostic commit `fc5cf6a2e1a690057ba6556b3dd08e611328bf37` on
+`codex/ac-harness-010i-aac-diagnostics` (CI run `51371260365`: Windows job
+`158716465457`, Ubuntu job `158716465725`) established two representations for
+the 0.05 s, 48000 Hz AAC fixture (common stream: `codec_name=aac`,
+`sample_rate=48000`, `time_base=1/48000`, `start_pts=0`, `duration_ts=2400`;
+packet PTS `(-1024, 0, 1024, 2048)`; frame PTS `(0, 1024, 2048)`; frame
+durations `(1024, 1024, 352)`):
+
+- **Positive (`explicit_padding`, observed Windows FFmpeg/FFprobe 9.1):**
+  packet durations `(1024, 1024, 1024, 1024)`, per-packet `Skip Samples`
+  `(((1024, 0),), (), (), ((0, 672),))` (initial `skip=1024, discard=0`; final
+  `skip=0, discard=672`), frame `nb_samples=(1024, 1024, 352)`, PCM `2400`
+  (even byte count verified) → `EvidenceJob` must return `complete`,
+  `diagnostics=()`, `frame_count=3`, `first_pts=0`, `last_pts=2048`,
+  `samples=2400`, `effective_audio_start=0/1`, `endpoint=1/20`.
+- **Negative (`contradictory_untrimmed`, observed Ubuntu FFmpeg/FFprobe
+  `6.1.1-3ubuntu5`):** packet durations `(1024, 1024, 1024, 352)`, per-packet
+  `Skip Samples` `(((1024, 0),), (), (), ())` or
+  `(((1024, 0),), (), (), ((0, 0),))` (initial `skip=1024, discard=0`; no
+  nonzero trailing discard or unexpected placement), frame
+  `nb_samples=(1024, 1024, 1024)`, PCM `3072` (even byte count verified) →
+  `EvidenceJob` must return `failed`, `value=None`, one `error` diagnostic with
+  `code=contradictory_evidence` and `phase=input_preflight`.
+- **Unexpected / invalid probe:** nonzero probe exit codes, non-audio or
+  mismatched stream indices, unexpected side-data types/placement, odd PCM byte
+  counts, or any other stream/packet/frame/side-data/PCM tuple fail with an
+  actionable assertion message. No OS or version branching is used.
+
+These observations do not establish the upstream FFmpeg component or claim
+that all FFmpeg 6.x or Linux builds share this behavior. Production code and
+all 48 Task 4 requirements remain preserved; the negative real-media path
+requires hosted Ubuntu CI verification after separately authorized publication.
+Local Windows verification covers the positive real-media path; the historical
+observations below are preserved unchanged.
 
 ## Observed verification
 

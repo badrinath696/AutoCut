@@ -33,6 +33,40 @@ disk contracts remain unchanged. No production numeric limits are supplied.
 * D05 delivers each frame to an optional observer. The adapter retains
   summaries rather than timestamp arrays. Header signatures are observations
   only. They do not establish format compatibility or CFR.
+* D06 applies evidence-driven AAC compatibility verification in the real-media
+  test without changing D01–D05 or production reconciliation. Diagnostic branch
+  `codex/ac-harness-010i-aac-diagnostics` commit
+  `fc5cf6a2e1a690057ba6556b3dd08e611328bf37` (CI run `51371260365`, Windows job
+  `158716465457`, Ubuntu job `158716465725`) established two distinct outputs
+  for the same 0.05 s, 48000 Hz synthetic AAC fixture:
+  - Explicit-padding representation (Windows FFmpeg/FFprobe 9.1): packet
+    durations `(1024, 1024, 1024, 1024)`, `skip_samples=1024`,
+    `discard_padding=672`, decoded frame samples `(1024, 1024, 352)`, PCM
+    `2400` samples → `EvidenceJob` must return `complete`, `2400` samples,
+    start `0/1`, endpoint `1/20`.
+  - Contradictory untrimmed representation (Ubuntu FFmpeg/FFprobe
+    `6.1.1-3ubuntu5`): packet durations `(1024, 1024, 1024, 352)`,
+    `skip_samples=1024`, `discard_padding=0`, decoded frame durations
+    `(1024, 1024, 352)`, decoded frame samples `(1024, 1024, 1024)`, PCM
+    `3072` samples → `EvidenceJob` must return `failed`, `value=None`,
+    `contradictory_evidence` (`error`) in `input_preflight`.
+  - Any other representation fails the test. This does not isolate the
+    upstream FFmpeg component or claim all FFmpeg 6.x or Linux builds behave
+    identically, and does not implement general cross-version AAC compatibility.
+
+## Strengthened SDLC application (D06)
+
+- Evidence boundaries: verified Windows 9.1 and hosted Ubuntu `6.1.1-3ubuntu5`
+  observations are recorded separately without generalizing across builds.
+- Independent oracle verification: test selection uses JSON stream/packet/frame
+  probes and decoded `s16le` PCM before invoking `EvidenceJob`.
+- Dependency compatibility assessment: version-sensitive AAC discard behavior
+  is characterized per observed representation without OS or version branching.
+- Adversarial assumption review: the original test assumed `discard_padding=672`
+  unconditionally; D06 challenges that assumption and rejects unexpected shapes.
+- Risk-based verification: test-only correction runs focused real-media checks
+  locally without repeating unrelated suites unnecessarily; hosted Ubuntu
+  verification of the negative path remains mandatory after publication.
 
 ## Verification boundary
 
