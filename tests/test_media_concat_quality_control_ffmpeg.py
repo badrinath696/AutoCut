@@ -42,6 +42,132 @@ _ARTIFACT_FAILURES = {
 }
 
 
+def _emit_metadata_diagnostic(
+    ffprobe, ffmpeg, target, tmp_path, label, *, with_chapter
+):
+    import json
+    import sys
+
+    base_entries = (
+        "format=format_name,nb_streams:format_tags:stream=index,codec_type,codec_name,width,height,"
+        "sample_aspect_ratio,display_aspect_ratio,pix_fmt,field_order,color_space,color_transfer,"
+        "color_primaries,color_range,time_base,start_pts,sample_rate,channels,channel_layout:"
+        "stream_disposition=attached_pic:stream_tags:stream_side_data=side_data_type,rotation"
+    )
+    variants = (
+        ("prod", f"{base_entries}:chapter"),
+        ("no_chapter_entry", base_entries),
+        ("chapter_fields", f"{base_entries}:chapter=id,time_base,start,end:chapter_tags"),
+        ("chapters_plural", f"{base_entries}:chapters"),
+    )
+
+    def emit(record):
+        sys.__stderr__.write("METADATA_DIAG|" + json.dumps(record, sort_keys=True) + "\n")
+        sys.__stderr__.flush()
+
+    def probe_all(media_path, media_label):
+        for variant, entries in variants:
+            argv = [
+                ffprobe,
+                "-v",
+                "error",
+                "-protocol_whitelist",
+                "file",
+                "-show_format",
+                "-show_streams",
+                "-show_chapters",
+                "-show_entries",
+                entries,
+                "-of",
+                "json",
+                "-i",
+                media_path,
+            ]
+            res = run_process(argv, timeout_seconds=15)
+            parsed_info = {}
+            try:
+                parsed = json.loads(res.stdout)
+                if isinstance(parsed, dict):
+                    parsed_info = {
+                        "top_keys": sorted(parsed.keys()),
+                        "top_types": {k: type(v).__name__ for k, v in parsed.items()},
+                    }
+            except ValueError as err:
+                parsed_info = {"json_error": type(err).__name__}
+            emit(
+                {
+                    "label": f"{label}/{media_label}",
+                    "variant": variant,
+                    "argv_redacted": [
+                        "ffprobe" if i == 0 else ("<synthetic.nut>" if a == media_path else str(a))
+                        for i, a in enumerate(argv)
+                    ],
+                    "exit_code": res.exit_code,
+                    "stderr": res.stderr,
+                    "stdout": res.stdout,
+                    **parsed_info,
+                }
+            )
+
+    try:
+        ver = run_process([ffprobe, "-version"], timeout_seconds=15)
+        emit(
+            {
+                "label": label,
+                "variant": "version",
+                "exit_code": ver.exit_code,
+                "first_line": ver.stdout.splitlines()[0] if ver.stdout else "",
+                "stderr": ver.stderr,
+            }
+        )
+        probe_all(target, "render")
+        if with_chapter:
+            ffmeta = tmp_path / "diag-chapter.ffmeta"
+            chap_nut = tmp_path / "diag-chapter.nut"
+            try:
+                ffmeta.write_text(
+                    ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=120\ntitle=DiagChapter\n",
+                    encoding="utf-8",
+                )
+                mux = run_process(
+                    [
+                        ffmpeg,
+                        "-nostdin",
+                        "-v",
+                        "error",
+                        "-i",
+                        target,
+                        "-i",
+                        ffmeta,
+                        "-map",
+                        "0",
+                        "-map_chapters",
+                        "1",
+                        "-c",
+                        "copy",
+                        "-f",
+                        "nut",
+                        chap_nut,
+                    ],
+                    timeout_seconds=15,
+                )
+                emit(
+                    {
+                        "label": f"{label}/chapter_mux",
+                        "variant": "chapter_mux",
+                        "exit_code": mux.exit_code,
+                        "stderr": mux.stderr,
+                    }
+                )
+                if mux.exit_code == 0:
+                    probe_all(chap_nut, "with_chapter")
+            finally:
+                for p in (ffmeta, chap_nut):
+                    p.unlink(missing_ok=True)
+    except Exception as diag_error:  # noqa: BLE001
+        emit({"label": label, "variant": "diag_error", "error_type": type(diag_error).__name__})
+
+
 def _substitute_decoded_content(ffmpeg, ffprobe, path, mode, directory):
     raw = directory / "decoded.raw"
     changed = directory / "independent-output.nut"
@@ -227,6 +353,15 @@ def _run_fixture(root, tmp_path, monkeypatch, *, audio, repeated, pixel, mode, n
                     counter.dimension: counter.used
                     for counter in meter.snapshot().counters
                 }
+                if not native:
+                    _emit_metadata_diagnostic(
+                        options["ffprobe"],
+                        ffmpeg,
+                        target,
+                        tmp_path,
+                        f"clean-audio={audio}-pixel={pixel}",
+                        with_chapter=not audio,
+                    )
                 verify_without_trace(owner, renderer, artifact, **options)
                 after = {
                     counter.dimension: counter.used
