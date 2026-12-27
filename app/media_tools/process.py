@@ -19,6 +19,7 @@ from .resources import (
     ResourceBudgetTracker,
     ResourceDimension,
     ResourceLimitExceededError,
+    ResourceNotBudgetedError,
 )
 
 MAX_STDOUT_BYTES = 16 * 1024 * 1024
@@ -298,6 +299,7 @@ def run_process_incremental(
     cwd: str | Path | None = None,
     hide_console: bool = False,
     rendering: bool = False,
+    ffmpeg_evidence: bool = False,
 ) -> IncrementalProcessResult:
     """Deliver stdout chunks incrementally with bounded buffering and accounting.
 
@@ -314,12 +316,19 @@ def run_process_incremental(
     started = time.monotonic()
     if deadline_monotonic is not None and not math.isfinite(deadline_monotonic):
         raise MediaToolError(MediaToolErrorCategory.INVALID_ARGUMENT, "Invalid deadline", command=command)
+    if rendering and ffmpeg_evidence:
+        raise MediaToolError(MediaToolErrorCategory.INVALID_ARGUMENT, "Conflicting output accounting")
     budget = resource_tracker.budget
-    process_dimension = ResourceDimension.FFMPEG_PROCESS_MS if rendering else ResourceDimension.FFPROBE_PROCESS_MS
-    if rendering:
-        from .resources import ResourceNotBudgetedError
-        for dimension in (process_dimension, ResourceDimension.TERMINATION_GRACE_MS,
-                          ResourceDimension.CLEANUP_DEADLINE_MS):
+    ffmpeg_process = rendering or ffmpeg_evidence
+    process_dimension = ResourceDimension.FFMPEG_PROCESS_MS if ffmpeg_process else ResourceDimension.FFPROBE_PROCESS_MS
+    if ffmpeg_process:
+        required: tuple[ResourceDimension, ...] = (
+            process_dimension, ResourceDimension.TERMINATION_GRACE_MS,
+            ResourceDimension.CLEANUP_DEADLINE_MS,
+        )
+        if ffmpeg_evidence:
+            required += (ResourceDimension.EVIDENCE_BYTES,)
+        for dimension in required:
             if budget.maximum_for(dimension) is None:
                 raise ResourceNotBudgetedError(dimension)
     try:
@@ -347,7 +356,7 @@ def run_process_incremental(
         raise MediaToolError(MediaToolErrorCategory.CANCELLED, "Process was cancelled", command=command)
     if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
         raise MediaToolError(MediaToolErrorCategory.TIMEOUT, "Shared job deadline exceeded", command=command)
-    if rendering and time.monotonic() >= started + timeout_ms / 1000:
+    if ffmpeg_process and time.monotonic() >= started + timeout_ms / 1000:
         try:
             resource_tracker.check_value(process_dimension, math.ceil((time.monotonic() - started) * 1000))
         except ResourceLimitExceededError as exc:
@@ -462,7 +471,7 @@ def run_process_incremental(
                 raise MediaToolError(MediaToolErrorCategory.CANCELLED, "Process was cancelled", command=command)
             if time.monotonic() >= deadline:
                 message = "Shared job deadline exceeded" if deadline_monotonic is not None and deadline == deadline_monotonic else "Process deadline exceeded"
-                if rendering and deadline == started + timeout_ms / 1000:
+                if ffmpeg_process and deadline == started + timeout_ms / 1000:
                     try:
                         resource_tracker.check_value(process_dimension, math.ceil((time.monotonic() - started) * 1000))
                     except ResourceLimitExceededError as exc:
@@ -496,7 +505,7 @@ def run_process_incremental(
             if chunk is None:
                 eof = True
                 break
-            if rendering:
+            if ffmpeg_process:
                 check_completion()
             try:
                 if not rendering:

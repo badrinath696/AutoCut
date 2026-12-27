@@ -192,6 +192,7 @@ class Preflight:
         self._cancel = Event() if cancel is None else cancel
         self._session: StagingSession | None = None
         self._plan: Plan | None = None
+        self._evidence_job: EvidenceJob | None = None
         self._paths: tuple[Path, ...] = ()
         self._used = False
         self._cleanup_origin: int | None = None
@@ -263,6 +264,7 @@ class Preflight:
             wall_started=self._wall_origin / 1_000_000_000,
             cleanup_deadline=self._cleanup_deadline,
         )
+        self._evidence_job = job
         selections = []
         intervals = []
         for source, copy in zip(request.sources, staged, strict=True):
@@ -418,6 +420,7 @@ class Preflight:
 
     def __exit__(self, exc_type, exc, traceback):
         self._plan = None
+        self._evidence_job = None
         self._paths = ()
         session, self._session = self._session, None
         if session is not None:

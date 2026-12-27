@@ -72,6 +72,7 @@ class _OwnedFile:
     attempted: int = 0
     confirmed: int = 0
     close_uncertain: bool = False
+    role: str = "source"
 
 
 def _identity(info: os.stat_result) -> tuple[int, int]:
@@ -129,6 +130,7 @@ class StagingSession:
         self._job: tuple[Path, tuple[int, int]] | None = None
         self._files: list[_OwnedFile] = []
         self._ops: _WindowsOperations | None = None
+        self._destination_parent: tuple[int, int] | None = None
 
     def __enter__(self) -> tuple[_StagedSource, ...]:
         if self._used:
@@ -248,6 +250,7 @@ class StagingSession:
                 pass
             else:
                 raise ValueError("destination entry already exists")
+            self._destination_parent = parent_id
         except (OSError, TypeError, ValueError) as error:
             raise MediaToolError(Category.INVALID_ARGUMENT, "invalid staging destination") from error
         sources = []
@@ -402,7 +405,7 @@ class StagingSession:
                 raise MediaToolError(Category.INVALID_ARGUMENT, "Different or redirected output volume")
             path = job / f"render-{uuid.uuid4().hex}.nut"
             handle, identity = self._ops.create_file(path)
-            owned = _OwnedFile(path, identity, handle)
+            owned = _OwnedFile(path, identity, handle, role="render")
             self._files.append(owned)
             self._ops.verify_file(handle, identity)
         except OSError as error:
@@ -410,6 +413,49 @@ class StagingSession:
                 raise StagingDiskFullError(Category.PROCESS_FAILED, "Render output volume is full") from error
             raise MediaToolError(Category.PROCESS_FAILED, "Render output allocation failed") from error
         return owned
+
+    def _publication_destination(self) -> Path:
+        self._check()
+        assert self._ops is not None and self._job is not None
+        destination = _path(self._destination)
+        job, key = self._job
+        parent = destination.parent
+        self._ops.check_directory(job, key)
+        if (_identity(parent.lstat()) != self._destination_parent
+                or not self._ops.same_volume(job, parent)):
+            raise MediaToolError(Category.INVALID_ARGUMENT, "Publication parent changed or is unsafe")
+        try:
+            destination.lstat()
+        except FileNotFoundError:
+            return destination
+        raise MediaToolError(Category.INVALID_ARGUMENT, "Publication destination exists")
+
+    def _release_protection(self, owned: _OwnedFile) -> None:
+        assert self._ops is not None
+        if owned.handle is None or owned.close_uncertain:
+            raise MediaToolError(Category.PROCESS_FAILED, "Required protection is uncertain")
+        try:
+            self._ops.close(owned.handle)
+        except OSError:
+            owned.close_uncertain = True
+            raise
+        owned.handle = None
+
+    def _remove_sources_before_publication(self) -> None:
+        assert self._ops is not None and self._job is not None
+        started = self._clock() if self._cleanup_started_ns is None else self._cleanup_started_ns()
+        self._ops.check_directory(*self._job)
+        for owned in self._files.copy():
+            if owned.role != "source":
+                continue
+            self._check()
+            self._check_time(Dimension.CLEANUP_DEADLINE_MS, started)
+            self._release_protection(owned)
+            self._check_time(Dimension.CLEANUP_DEADLINE_MS, started)
+            self._ops.remove(owned.path, owned.identity)
+            self._files.remove(owned)
+            self._live -= owned.confirmed
+        self._check_time(Dimension.CLEANUP_DEADLINE_MS, started)
 
     def _seal_render_output(self, owned: _OwnedFile, expected: int) -> None:
         self._check()
@@ -469,10 +515,14 @@ class StagingSession:
                     owned.close_uncertain = True
                     uncertain = True
         remaining = list(self._files)
-        if self._job is not None and not uncertain:
+        if self._job is not None and (
+            not uncertain or any(owned.role == "render" for owned in self._files)
+        ):
             job, key = self._job
             if perform(lambda: ops.check_directory(job, key)):
                 for owned in self._files:
+                    if uncertain and (owned.role != "render" or owned.handle is not None or owned.close_uncertain):
+                        continue
                     if perform(partial(ops.remove, owned.path, owned.identity)):
                         remaining.remove(owned)
                 if (
