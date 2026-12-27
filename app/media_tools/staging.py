@@ -383,6 +383,52 @@ class StagingSession:
                 primary.add_note(f"source handle close failed: {error}")
         return _StagedSource(path, digest.hexdigest(), owned.confirmed)
 
+    def _create_render_output(self) -> _OwnedFile:
+        """Allocate one destination-volume output inside the pinned private job."""
+        self._check()
+        if self._ops is None or self._job is None:
+            raise MediaToolError(Category.INVALID_ARGUMENT, "No live staging directory")
+        job, key = self._job
+        destination = _path(self._destination)
+        try:
+            self._ops.check_directory(job, key)
+            try:
+                destination.lstat()
+            except FileNotFoundError:
+                pass
+            else:
+                raise MediaToolError(Category.INVALID_ARGUMENT, "Final destination already exists")
+            if not self._ops.same_volume(job, destination.parent):
+                raise MediaToolError(Category.INVALID_ARGUMENT, "Different or redirected output volume")
+            path = job / f"render-{uuid.uuid4().hex}.nut"
+            handle, identity = self._ops.create_file(path)
+            owned = _OwnedFile(path, identity, handle)
+            self._files.append(owned)
+            self._ops.verify_file(handle, identity)
+        except OSError as error:
+            if error.errno == errno.ENOSPC or getattr(error, "winerror", None) in (39, 112):
+                raise StagingDiskFullError(Category.PROCESS_FAILED, "Render output volume is full") from error
+            raise MediaToolError(Category.PROCESS_FAILED, "Render output allocation failed") from error
+        return owned
+
+    def _seal_render_output(self, owned: _OwnedFile, expected: int) -> None:
+        self._check()
+        assert self._ops is not None and owned.handle is not None
+        self._ops.verify_file(owned.handle, owned.identity)
+        if self._ops.size(owned.handle) != expected:
+            raise MediaToolError(Category.INVALID_OUTPUT, "Render output length differs from its ledger")
+        try:
+            self._ops.close(owned.handle)
+        except OSError:
+            owned.close_uncertain = True
+            raise
+        owned.handle = None
+        owned.handle = self._ops.protect(owned.path)
+        self._ops.verify_file(owned.handle, owned.identity)
+        if self._ops.size(owned.handle) != expected:
+            raise MediaToolError(Category.INVALID_OUTPUT, "Protected render output size changed")
+        self._check()
+
     def _cleanup(self, primary: BaseException | None) -> None:
         if self._ops is None or not (self._files or self._job or self._root_handles):
             return
@@ -626,6 +672,51 @@ class _WindowsOperations:
 
     def _directory_handle(self, folder: Path) -> int:
         return self._open(folder, _READ_CONTROL | _READ_ATTRIBUTES, _SHARE_READ | _SHARE_WRITE, _OPEN_EXISTING)
+
+    def same_volume(self, job: Path, destination_parent: Path) -> bool:
+        def volume_guid(handle: int) -> str:
+            buffer = ct.create_unicode_buffer(32768)
+            length = self.final_path(handle, buffer, len(buffer), 1)  # VOLUME_NAME_GUID
+            if not 0 < length < len(buffer):
+                raise OSError("Could not read the owned volume GUID")
+            prefix = buffer.value.split("}\\", 1)[0]
+            if not prefix.casefold().startswith("\\\\?\\volume{"):
+                raise OSError("Windows did not report a local volume GUID")
+            return prefix.casefold()
+
+        parent_handle = self._directory_handle(destination_parent)
+        job_handle = None
+        primary: BaseException | None = None
+        try:
+            attributes, _ = self._info(parent_handle)
+            if not attributes & _DIRECTORY or attributes & _REPARSE:
+                return False
+            self._actual_path(parent_handle, destination_parent)
+            job_handle = self._directory_handle(job)
+            return volume_guid(job_handle) == volume_guid(parent_handle)
+        except BaseException as error:
+            primary = error
+            raise
+        finally:
+            close_failure: OSError | None = None
+            for handle in (job_handle, parent_handle):
+                if handle is None:
+                    continue
+                try:
+                    self.close_root(handle)
+                except OSError as error:
+                    if close_failure is None:
+                        close_failure = error
+                    target = primary if primary is not None else close_failure
+                    target.add_note(f"Render volume handle release uncertain: {type(error).__name__}")
+            if primary is None and close_failure is not None:
+                raise close_failure
+
+    def size(self, file: _WindowsFile) -> int:
+        info = (_DWORD * 13)()
+        if not self.file_info(file.handle, info):
+            raise ct.WinError(ct.get_last_error())
+        return (info[8] << 32) | info[9]
 
     def _actual_path(self, handle: int, path: Path) -> None:
         result = ct.create_unicode_buffer(32768)

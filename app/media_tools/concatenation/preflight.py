@@ -319,6 +319,7 @@ class Preflight:
                 context, video_index, _TIMELINE, cadence.start, cadence.end
             )
             audio_index = None
+            audio_base = None
             if audio is None:
                 interval = common_interval(v, None, "video_only", None)
             else:
@@ -326,10 +327,11 @@ class Preflight:
                 video_packets, audio_packets = _packet_intervals(
                     path, self._executable, job, self._cancel, (video, audio)
                 )
+                audio_base = rational(audio.get("time_base"), "/")
                 audio_acc = FrameAccumulator(
                     audio_index,
                     "audio",
-                    rational(audio.get("time_base"), "/"),
+                    audio_base,
                     sample_rate=48000,
                     timeline=_TIMELINE,
                 )
@@ -358,7 +360,7 @@ class Preflight:
                     ),
                 )
                 interval = common_interval(v, a, "require_audio", mapping)
-            selections.append((video_index, audio_index))
+            selections.append((video_index, audio_index, video_base, audio_base))
             intervals.append((interval.start, interval.end))
         placements = schedule(tuple(intervals), self._tracker)
         self._check_live()
@@ -379,7 +381,7 @@ class Preflight:
         self._paths = tuple(copy.path for copy in staged)
         self._plan = Plan(
             tuple(
-                Clip(i, *indices, placement)
+                Clip(i, indices[0], indices[1], placement, indices[2], indices[3])
                 for i, (indices, placement) in enumerate(
                     zip(selections, placements, strict=True)
                 )
@@ -394,6 +396,23 @@ class Preflight:
     def protected_paths(self, plan: Plan) -> tuple[Path, ...]:
         if plan is not self._plan or self._session is None:
             raise ValidationError("Plan does not belong to this live preflight")
+        self._check_live()
+        session = self._session
+        files = session._files[: len(plan.clips)]
+        if (
+            session._ops is None
+            or session._job is None
+            or tuple(owned.path for owned in files) != self._paths
+            or len(self._paths) != len(plan.clips)
+        ):
+            raise ValidationError("Staged occurrence binding changed")
+        session._ops.check_directory(*session._job)
+        for owned in files:
+            if owned.handle is None or owned.close_uncertain:
+                raise ValidationError(
+                    "Staged occurrence no longer has a verified protection handle"
+                )
+            session._ops.verify_file(owned.handle, owned.identity)
         self._check_live()
         return self._paths
 

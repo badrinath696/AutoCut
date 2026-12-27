@@ -297,6 +297,7 @@ def run_process_incremental(
     failure_cleanup_deadline: Callable[[], float] | None = None,
     cwd: str | Path | None = None,
     hide_console: bool = False,
+    rendering: bool = False,
 ) -> IncrementalProcessResult:
     """Deliver stdout chunks incrementally with bounded buffering and accounting.
 
@@ -314,12 +315,19 @@ def run_process_incremental(
     if deadline_monotonic is not None and not math.isfinite(deadline_monotonic):
         raise MediaToolError(MediaToolErrorCategory.INVALID_ARGUMENT, "Invalid deadline", command=command)
     budget = resource_tracker.budget
+    process_dimension = ResourceDimension.FFMPEG_PROCESS_MS if rendering else ResourceDimension.FFPROBE_PROCESS_MS
+    if rendering:
+        from .resources import ResourceNotBudgetedError
+        for dimension in (process_dimension, ResourceDimension.TERMINATION_GRACE_MS,
+                          ResourceDimension.CLEANUP_DEADLINE_MS):
+            if budget.maximum_for(dimension) is None:
+                raise ResourceNotBudgetedError(dimension)
     try:
-        timeout_ms = budget.maximum_for(ResourceDimension.FFPROBE_PROCESS_MS)
+        timeout_ms = budget.maximum_for(process_dimension)
         grace_ms = budget.maximum_for(ResourceDimension.TERMINATION_GRACE_MS)
         cleanup_ms = budget.maximum_for(ResourceDimension.CLEANUP_DEADLINE_MS)
         # Force required dimensions to be present before starting an external process.
-        if timeout_ms is None or grace_ms is None or cleanup_ms is None or budget.maximum_for(ResourceDimension.EVIDENCE_BYTES) is None:
+        if timeout_ms is None or grace_ms is None or cleanup_ms is None or (not rendering and budget.maximum_for(ResourceDimension.EVIDENCE_BYTES) is None):
             raise ValueError("incremental process requires evidence, process, termination, and cleanup budgets")
     except (AttributeError, TypeError, ValueError) as exc:
         raise MediaToolError(MediaToolErrorCategory.INVALID_ARGUMENT, str(exc), command=command) from exc
@@ -339,6 +347,14 @@ def run_process_incremental(
         raise MediaToolError(MediaToolErrorCategory.CANCELLED, "Process was cancelled", command=command)
     if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
         raise MediaToolError(MediaToolErrorCategory.TIMEOUT, "Shared job deadline exceeded", command=command)
+    if rendering and time.monotonic() >= started + timeout_ms / 1000:
+        try:
+            resource_tracker.check_value(process_dimension, math.ceil((time.monotonic() - started) * 1000))
+        except ResourceLimitExceededError as exc:
+            raise MediaToolError(MediaToolErrorCategory.TIMEOUT, "Render deadline expired before start",
+                                 command=command, timeout_seconds=timeout_ms / 1000) from exc
+        raise MediaToolError(MediaToolErrorCategory.TIMEOUT, "Render deadline expired before start",
+                             command=command, timeout_seconds=timeout_ms / 1000)
     try:
         child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                  stderr=subprocess.PIPE, shell=False, cwd=cwd, creationflags=flags)
@@ -446,6 +462,12 @@ def run_process_incremental(
                 raise MediaToolError(MediaToolErrorCategory.CANCELLED, "Process was cancelled", command=command)
             if time.monotonic() >= deadline:
                 message = "Shared job deadline exceeded" if deadline_monotonic is not None and deadline == deadline_monotonic else "Process deadline exceeded"
+                if rendering and deadline == started + timeout_ms / 1000:
+                    try:
+                        resource_tracker.check_value(process_dimension, math.ceil((time.monotonic() - started) * 1000))
+                    except ResourceLimitExceededError as exc:
+                        raise MediaToolError(MediaToolErrorCategory.TIMEOUT, message, command=command,
+                                             timeout_seconds=timeout_ms / 1000) from exc
                 raise MediaToolError(MediaToolErrorCategory.TIMEOUT, message, command=command,
                                      timeout_seconds=timeout_ms / 1000)
 
@@ -456,7 +478,7 @@ def run_process_incremental(
             remaining = deadline - time.monotonic()
             elapsed_ms = int((time.monotonic() - started) * 1000)
             try:
-                resource_tracker.check_value(ResourceDimension.FFPROBE_PROCESS_MS, elapsed_ms)
+                resource_tracker.check_value(process_dimension, elapsed_ms)
             except ResourceLimitExceededError as exc:
                 raise MediaToolError(MediaToolErrorCategory.TIMEOUT, str(exc), command=command,
                                      timeout_seconds=timeout_ms / 1000) from exc
@@ -474,8 +496,11 @@ def run_process_incremental(
             if chunk is None:
                 eof = True
                 break
+            if rendering:
+                check_completion()
             try:
-                resource_tracker.consume(ResourceDimension.EVIDENCE_BYTES, len(chunk))
+                if not rendering:
+                    resource_tracker.consume(ResourceDimension.EVIDENCE_BYTES, len(chunk))
             except ResourceLimitExceededError as exc:
                 raise MediaToolError(MediaToolErrorCategory.OUTPUT_LIMIT, str(exc), command=command) from exc
             stdout_bytes += len(chunk)
@@ -489,7 +514,7 @@ def run_process_incremental(
                 continue
         check_completion()
         try:
-            resource_tracker.check_value(ResourceDimension.FFPROBE_PROCESS_MS,
+            resource_tracker.check_value(process_dimension,
                                          int((time.monotonic() - started) * 1000))
         except ResourceLimitExceededError as exc:
             raise MediaToolError(MediaToolErrorCategory.TIMEOUT, str(exc), command=command,

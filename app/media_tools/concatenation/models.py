@@ -207,6 +207,8 @@ class Clip:
     video_index: int
     audio_index: int | None
     placement: Placement
+    video_time_base: Fraction | None = None
+    audio_time_base: Fraction | None = None
 
 
 @dataclass(frozen=True, slots=True)
