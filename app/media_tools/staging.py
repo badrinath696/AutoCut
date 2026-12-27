@@ -9,6 +9,7 @@ actors are outside the isolation guarantee.
 from __future__ import annotations
 
 import ctypes as ct
+import errno
 import hashlib
 import os
 import re
@@ -43,6 +44,10 @@ _REQUIRED = (
 )
 _NS_PER_MS = 1_000_000
 _MAX_CHUNK_BYTES = 1024 * 1024
+
+
+class StagingDiskFullError(MediaToolError):
+    """The staging volume lacks physical space."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +111,7 @@ class StagingSession:
         live_temporary_bytes: int = 0,
         chunk_bytes: int = _MAX_CHUNK_BYTES,
         clock_ns: Callable[[], int] = time.monotonic_ns,
+        cleanup_started_ns: Callable[[], int] | None = None,
     ) -> None:
         self._sources = sources
         self._destination = destination
@@ -113,6 +119,7 @@ class StagingSession:
         self._tracker = tracker
         self._cancel = cancellation
         self._clock = clock_ns
+        self._cleanup_started_ns = cleanup_started_ns
         self._started = started_ns
         self._live = live_temporary_bytes
         self._chunk = chunk_bytes
@@ -209,7 +216,7 @@ class StagingSession:
             capacity = self._ops.available(root)
             self._check()
             if capacity < sum(source.size for source in sources):
-                raise MediaToolError(Category.PROCESS_FAILED, "insufficient staging volume space")
+                raise StagingDiskFullError(Category.PROCESS_FAILED, "insufficient staging volume space")
             self._charge(0, 0)
             self._check()
             self._job = self._ops.create_job(root)
@@ -223,6 +230,8 @@ class StagingSession:
             self._check()
             return verified
         except OSError as error:
+            if error.errno == errno.ENOSPC or getattr(error, "winerror", None) in (39, 112):
+                raise StagingDiskFullError(Category.PROCESS_FAILED, "staging volume is full") from error
             raise MediaToolError(Category.PROCESS_FAILED, "staging filesystem operation failed") from error
 
     def _validate_paths(self, values: Sequence[str | os.PathLike[str]]) -> list[_Source]:
@@ -378,7 +387,7 @@ class StagingSession:
         if self._ops is None or not (self._files or self._job or self._root_handles):
             return
         ops = self._ops
-        started = self._clock()
+        started = self._clock() if self._cleanup_started_ns is None else self._cleanup_started_ns()
         problems: list[BaseException] = []
         uncertain = False
 
@@ -450,7 +459,8 @@ class StagingSession:
             raise_now = False
         for problem in problems[:8]:
             if problem is not primary:
-                primary.add_note(f"secondary staging cleanup: {problem}"[:400])
+                detail = type(problem).__name__ if self._cleanup_started_ns else str(problem)
+                primary.add_note(f"secondary staging cleanup: {detail}"[:400])
         primary.add_note(
             f"staging remains: job={self._job is not None}, files={len(self._files)}, "
             f"handles={sum(item.handle is not None for item in self._files) + len(self._root_handles) + ops.pinned_job_count()}, "

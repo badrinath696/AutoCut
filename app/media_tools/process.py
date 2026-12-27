@@ -294,6 +294,7 @@ def run_process_incremental(
     finalize_consumer: Callable[[], None] | None = None,
     deadline_monotonic: float | None = None,
     deadline_check: Callable[[], None] | None = None,
+    failure_cleanup_deadline: Callable[[], float] | None = None,
     cwd: str | Path | None = None,
     hide_console: bool = False,
 ) -> IncrementalProcessResult:
@@ -334,6 +335,8 @@ def run_process_incremental(
     readers: list[threading.Thread] = []
     if deadline_check is not None:
         deadline_check()
+    if cancel_event is not None and cancel_event.is_set():
+        raise MediaToolError(MediaToolErrorCategory.CANCELLED, "Process was cancelled", command=command)
     if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
         raise MediaToolError(MediaToolErrorCategory.TIMEOUT, "Shared job deadline exceeded", command=command)
     try:
@@ -414,6 +417,8 @@ def run_process_incremental(
         cleanup_deadline = time.monotonic() + cleanup_ms / 1000
         cleanup_attempted = True
         try:
+            if failure_cleanup_deadline is not None:
+                cleanup_deadline = min(cleanup_deadline, failure_cleanup_deadline())
             startup_cleanup_errors = _cleanup_incremental(
                 child, readers, chunks, stop_reader,
                 grace_ms=grace_ms, cleanup_ms=cleanup_ms,
@@ -424,7 +429,11 @@ def run_process_incremental(
         startup_cleanup_errors.extend(reader_errors)
         for startup_cleanup_diagnostic in startup_cleanup_errors:
             try:
-                startup_error.add_note(f"Subprocess cleanup also failed: {startup_cleanup_diagnostic!r}")
+                detail = (
+                    type(startup_cleanup_diagnostic).__name__
+                    if failure_cleanup_deadline is not None else repr(startup_cleanup_diagnostic)
+                )
+                startup_error.add_note(f"Subprocess cleanup also failed: {detail}")
             except BaseException:
                 pass
         raise
@@ -511,6 +520,8 @@ def run_process_incremental(
             if cleanup_deadline is None:
                 cleanup_deadline = time.monotonic() + cleanup_ms / 1000
             cleanup_attempted = True
+            if failure_cleanup_deadline is not None:
+                cleanup_deadline = min(cleanup_deadline, failure_cleanup_deadline())
             cleanup_errors = _cleanup_incremental(
                 child, readers, chunks, stop_reader,
                 grace_ms=grace_ms, cleanup_ms=cleanup_ms,
@@ -518,7 +529,11 @@ def run_process_incremental(
             )
         for cleanup_diagnostic in cleanup_errors:
             try:
-                exc.add_note(f"Subprocess cleanup also failed: {cleanup_diagnostic!r}")
+                detail = (
+                    type(cleanup_diagnostic).__name__
+                    if failure_cleanup_deadline is not None else repr(cleanup_diagnostic)
+                )
+                exc.add_note(f"Subprocess cleanup also failed: {detail}")
             except BaseException:
                 pass
         raise

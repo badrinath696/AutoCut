@@ -1,0 +1,1 @@
+"""Internal concatenation preflight contracts."""

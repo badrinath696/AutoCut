@@ -246,15 +246,18 @@ class FrameAccumulator:
         sample_rate: int | None = None,
         timeline: EvidenceTimeline,
         observer: Callable[[dict[str, str]], None] | None = None,
+        reference_video: bool = False,
     ):
         if (
             kind not in ("video", "audio")
+            or (reference_video and kind != "video")
             or time_base <= 0
             or (kind == "audio" and not sample_rate)
         ):
             raise ValueError("Invalid stream contract")
         self.index, self.kind, self.base = index, kind, time_base
         self.rate, self.timeline, self.observer = sample_rate, timeline, observer
+        self.reference_video = reference_video
         self.count = self.samples = 0
         self.first: int | None = None
         self.last: int | None = None
@@ -262,7 +265,11 @@ class FrameAccumulator:
 
     def accept(self, record: tuple[str, dict[str, str]]) -> None:
         name, fields = record
-        if name != "frame" or set(fields) - {
+        reference_fields = (
+            {"width", "height", "pix_fmt", "interlaced_frame", "top_field_first"}
+            if self.reference_video else set()
+        )
+        if name != "frame" or set(fields) - reference_fields - {
             "media_type",
             "stream_index",
             "pts",
@@ -349,9 +356,15 @@ class FrameAccumulator:
 class EvidenceJob:
     """Share deadlines and accounting across all traversals for one job."""
 
-    def __init__(self, tracker: ResourceBudgetTracker):
+    def __init__(
+        self, tracker: ResourceBudgetTracker, *,
+        wall_started: float | None = None,
+        cleanup_deadline: Callable[[], float] | None = None,
+    ):
+        self.cleanup_deadline = cleanup_deadline
         self.tracker = tracker
         self.started = time.monotonic()
+        self.wall_started = self.started if wall_started is None else wall_started
         for dimension in (
             D.EVIDENCE_BYTES,
             D.EVIDENCE_RECORD_COUNT,
@@ -372,10 +385,19 @@ class EvidenceJob:
         self.evidence_ms: int = evidence_ms
         self.wall_ms: int = wall_ms
 
+    @property
+    def deadline(self) -> float:
+        return min(self.started + self.evidence_ms / 1000, self.wall_started + self.wall_ms / 1000)
+
     def check(self) -> None:
-        elapsed = math.ceil((time.monotonic() - self.started) * 1000)
-        for dimension in (D.EVIDENCE_JOB_MS, D.JOB_WALL_MS):
-            self.tracker.check_value(dimension, elapsed)
+        now = time.monotonic()
+        for dimension, origin, limit in (
+            (D.JOB_WALL_MS, self.wall_started, self.wall_ms),
+            (D.EVIDENCE_JOB_MS, self.started, self.evidence_ms),
+        ):
+            self.tracker.check_value(dimension, max(0, math.ceil((now - origin) * 1000)))
+            if now >= origin + limit / 1000:
+                raise MediaToolError(MediaToolErrorCategory.TIMEOUT, "Evidence deadline expired")
 
     def _parser(
         self, observer: Callable[[tuple[str, dict[str, str]]], None]
@@ -400,6 +422,9 @@ class EvidenceJob:
             self.tracker.observe_peak(D.EVIDENCE_QUEUE_RECORD_COUNT, 1)
             accumulator.accept(record)
 
+        fields = "media_type,stream_index,pts,duration,nb_samples,sample_rate"
+        if accumulator.reference_video:
+            fields += ",width,height,pix_fmt,interlaced_frame,top_field_first"
         args = [
             executable,
             "-v",
@@ -410,7 +435,7 @@ class EvidenceJob:
             str(accumulator.index),
             "-show_frames",
             "-show_entries",
-            "frame=media_type,stream_index,pts,duration,nb_samples,sample_rate:frame_side_data=",
+            f"frame={fields}:frame_side_data=",
             "-of",
             "compact=p=1:nk=0:escape=c",
             "-i",
@@ -419,7 +444,7 @@ class EvidenceJob:
         try:
             parser = self._parser(accept)
             self.check()
-            deadline = self.started + min(self.evidence_ms, self.wall_ms) / 1000
+            deadline = self.deadline
             self._verify_stream(executable, path, accumulator, cancel, deadline)
             result = run_process_incremental(
                 args,
@@ -429,6 +454,7 @@ class EvidenceJob:
                 finalize_consumer=parser.finish,
                 deadline_monotonic=deadline,
                 deadline_check=self.check,
+                failure_cleanup_deadline=self.cleanup_deadline,
             )
             self.check()
             if result.stderr.strip():
@@ -485,6 +511,10 @@ class EvidenceJob:
                         "diagnostics; details redacted)."
                     )
                 raise resource_failure from exc.__cause__
+            notes: object = getattr(exc, "__notes__", None)
+            if self.cleanup_deadline is not None and notes:
+                # Preserve secondary cleanup evidence for the enclosing owner.
+                raise
             code = (
                 exc.code
                 if isinstance(exc, EvidenceParseError)
@@ -585,6 +615,7 @@ class EvidenceJob:
             finalize_consumer=parser.finish,
             deadline_monotonic=deadline,
             deadline_check=self.check,
+            failure_cleanup_deadline=self.cleanup_deadline,
         )
         if result.stderr.strip() or seen != 1:
             raise EvidenceParseError(
@@ -684,6 +715,7 @@ class EvidenceJob:
             finalize_consumer=parser.finish,
             deadline_monotonic=deadline,
             deadline_check=self.check,
+            failure_cleanup_deadline=self.cleanup_deadline,
         )
         if result.stderr.strip() or not count:
             raise EvidenceParseError(
