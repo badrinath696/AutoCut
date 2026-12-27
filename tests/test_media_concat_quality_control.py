@@ -1,3 +1,4 @@
+import json
 import sys
 from fractions import Fraction
 from pathlib import Path
@@ -125,7 +126,12 @@ def test_t8_07_13_29_32_topology_properties_and_metadata(mutation):
         "tags": {"encoder": "Lavc63.24.100 pcm_s16le"},
     }
     fmt = {"format_name": "nut", "tags": {"encoder": "Lavf63.8.100"}}
-    report = {"streams": [v, a] if audio else [v], "format": fmt, "chapters": []}
+    report = {
+        "streams": [v, a] if audio else [v],
+        "format": fmt,
+        "chapters": [],
+        "programs": [],
+    }
     assert _streams(report, output, audio) == (v, a if audio else None)
     match mutation:
         case "missing-video" | "missing-audio":
@@ -176,14 +182,15 @@ def test_t8_07_13_29_32_topology_properties_and_metadata(mutation):
         _streams(report, output, audio)
 
 
-def test_t8_32_duplicate_metadata_fields_reject():
-    import json
-
-    from app.media_tools.concatenation.quality_control import _unique_fields
-
-    with pytest.raises(ValueError, match="Duplicate"):
-        json.loads(
-            '{"streams":[{"index":0,"index":1}]}', object_pairs_hook=_unique_fields
+@pytest.mark.parametrize("duplicate", ['"programs":[]', '"index":0'])
+def test_t8_32_d08_08_duplicate_metadata_fields_reject(monkeypatch, duplicate):
+    payload = b'{"programs":[],"streams":[{"index":0}],"format":{},"chapters":[]}'
+    field = duplicate.encode()
+    payload = payload.replace(field, field + b"," + field, 1)
+    monkeypatch.setattr(qc, "_read_evidence", lambda *args: payload)
+    with pytest.raises(qc.ValidationError, match="Malformed output metadata evidence"):
+        qc._inspect_metadata(
+            Path("owned.nut"), "ffprobe", qc.EvidenceJob(tracker()), Event()
         )
 
 
@@ -225,22 +232,117 @@ def test_t8_33_35_hash_process_evidence_counter():
 
 
 @pytest.mark.parametrize(
-    "payload",
+    ("payload", "message"),
     [
-        b'{"streams":[],"format":{"format_name":"matroska","nb_streams":0},"chapters":[]}',
-        b'{"streams":[],"format":{"format_name":"nut,matroska","nb_streams":0},"chapters":[]}',
-        b'{"streams":[],"format":{"nb_streams":0},"chapters":[]}',
-        b'{"streams":[],"format":{"format_name":"nut","nb_streams":1},"chapters":[]}',
-        b'{"streams":[],"format":{"format_name":"nut","nb_streams":0}}',
-        b'{"streams":[],"format":{"format_name":"nut","nb_streams":0},"chapters":[',
+        (
+            b'"streams":[],"format":{"format_name":"matroska","nb_streams":0},"chapters":[]',
+            "Unverified",
+        ),
+        (
+            b'"streams":[],"format":{"format_name":"nut,matroska","nb_streams":0},"chapters":[]',
+            "Unverified",
+        ),
+        (b'"streams":[],"format":{"nb_streams":0},"chapters":[]', "Unverified"),
+        (
+            b'"streams":[],"format":{"format_name":"nut","nb_streams":1},"chapters":[]',
+            "Unverified",
+        ),
+        (b'"streams":[],"format":{"format_name":"nut","nb_streams":0}', "Incomplete"),
+        (
+            b'"streams":[],"format":{"format_name":"nut","nb_streams":0},"chapters":[',
+            "Malformed",
+        ),
+        (b'"format":{"format_name":"nut","nb_streams":0},"chapters":[]', "Incomplete"),
+        (b'"streams":[],"chapters":[]', "Incomplete"),
+        (
+            b'"streams":null,"format":{"format_name":"nut","nb_streams":0},"chapters":[]',
+            "Unverified",
+        ),
+        (b'"streams":[],"format":null,"chapters":[]', "Unverified"),
+        (
+            b'"streams":[],"format":{"format_name":"nut","nb_streams":0},"chapters":null',
+            "Unverified",
+        ),
     ],
 )
-def test_t8_08_32_invalid_probe_collection(monkeypatch, payload):
+def test_t8_08_32_invalid_probe_collection(monkeypatch, payload, message):
+    payload = b'{"programs":[],' + payload + b"}"
     monkeypatch.setattr(qc, "_read_evidence", lambda *args: payload)
-    with pytest.raises(qc.ValidationError):
+    with pytest.raises(qc.ValidationError, match=message):
         qc._inspect_metadata(
             Path("owned.nut"), "ffprobe", qc.EvidenceJob(tracker()), Event()
         )
+
+
+_PROBE_COLLECTIONS = {
+    "streams": [{"index": 0}],
+    "format": {"format_name": "nut", "nb_streams": 1},
+    "chapters": [],
+    "programs": [],
+}
+
+
+@pytest.mark.parametrize("programs", [None, {}, "", 0, False, [{"program_id": 1}]])
+def test_d08_04_06_require_empty_program_list(monkeypatch, programs):
+    payload = json.dumps(_PROBE_COLLECTIONS | {"programs": programs}).encode()
+    monkeypatch.setattr(qc, "_read_evidence", lambda *args: payload)
+    with pytest.raises(qc.ValidationError, match="Unverified"):
+        qc._inspect_metadata(
+            Path("owned.nut"), "ffprobe", qc.EvidenceJob(tracker()), Event()
+        )
+
+
+@pytest.mark.parametrize("change", ["missing-programs", "unknown-collection"])
+def test_d08_03_07_require_exact_collections(monkeypatch, change):
+    report = _PROBE_COLLECTIONS.copy()
+    if change == "missing-programs":
+        del report["programs"]
+    else:
+        report["stream_groups"] = []
+    monkeypatch.setattr(qc, "_read_evidence", lambda *args: json.dumps(report).encode())
+    with pytest.raises(qc.ValidationError, match="Incomplete"):
+        qc._inspect_metadata(
+            Path("owned.nut"), "ffprobe", qc.EvidenceJob(tracker()), Event()
+        )
+
+
+def test_d08_01_02_explicit_program_probe_and_complete_report(monkeypatch):
+    path, job, cancel = Path("owned.nut"), qc.EvidenceJob(tracker()), Event()
+
+    def read(args, actual_job, actual_cancel):
+        options = list(args)
+        assert options.count("-show_programs") == 1
+        options.remove("-show_programs")
+        entries = options.pop(options.index("-show_entries") + 1)
+        assert options == [
+            "ffprobe",
+            "-v",
+            "error",
+            "-protocol_whitelist",
+            "file",
+            "-show_format",
+            "-show_streams",
+            "-show_chapters",
+            "-show_entries",
+            "-of",
+            "json",
+            "-i",
+            path,
+        ]
+        assert {section.partition("=")[0] for section in entries.split(":")} == {
+            "format",
+            "format_tags",
+            "stream",
+            "stream_disposition",
+            "stream_tags",
+            "stream_side_data",
+            "chapter",
+        }
+        assert actual_job is job and actual_cancel is cancel
+        return json.dumps(_PROBE_COLLECTIONS).encode()
+
+    monkeypatch.setattr(qc, "_read_evidence", read)
+    assert qc._inspect_metadata(path, "ffprobe", job, cancel) == _PROBE_COLLECTIONS
 
 
 @pytest.mark.parametrize(
@@ -261,16 +363,69 @@ def test_t8_34_rejects_bounded_evidence(budget, dimension, payload):
     assert failure.value.dimension is dimension
 
 
-def test_t8_34_metadata_record_count_is_cumulative(monkeypatch):
-    job = qc.EvidenceJob(tracker(EVIDENCE_RECORD_COUNT=2))
-    job.tracker.consume(D.EVIDENCE_RECORD_COUNT, 1)
-    report = (
-        b'{"streams":[{}],"format":{"format_name":"nut","nb_streams":1},"chapters":[]}'
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        D.EVIDENCE_BYTES,
+        D.EVIDENCE_RECORD_BYTES,
+        D.EVIDENCE_RECORD_COUNT,
+        D.EVIDENCE_JOB_MS,
+    ],
+)
+def test_t8_34_d08_11_12_metadata_uses_shared_exact_limits(monkeypatch, fault):
+    payload = json.dumps(_PROBE_COLLECTIONS).encode()
+    prior_bytes = 7
+    job = qc.EvidenceJob(
+        tracker(
+            EVIDENCE_BYTES=prior_bytes + len(payload) - int(fault is D.EVIDENCE_BYTES),
+            EVIDENCE_RECORD_BYTES=len(payload) - int(fault is D.EVIDENCE_RECORD_BYTES),
+            EVIDENCE_RECORD_COUNT=3 - int(fault is D.EVIDENCE_RECORD_COUNT),
+        )
     )
-    monkeypatch.setattr(qc, "_read_evidence", lambda *args: report)
-    with pytest.raises(ResourceLimitExceededError) as failure:
-        qc._inspect_metadata(Path("owned.nut"), "ffprobe", job, Event())
-    assert failure.value.dimension is D.EVIDENCE_RECORD_COUNT
+    job.tracker.consume(D.EVIDENCE_BYTES, prior_bytes)
+    job.tracker.consume(D.EVIDENCE_RECORD_COUNT, 1)
+    if fault is D.EVIDENCE_JOB_MS:
+        job.started -= job.evidence_ms / 1000 + 1
+        monkeypatch.setattr(
+            process.subprocess,
+            "Popen",
+            lambda *a, **kw: pytest.fail("expired job spawned"),
+        )
+    run = qc.run_process_incremental
+
+    def emit(_args, consumer, **options):
+        assert options["resource_tracker"] is job.tracker
+        assert options["deadline_monotonic"] == job.deadline
+        assert options["deadline_check"] == job.check
+        return run(
+            [sys.executable, "-c", f"import sys;sys.stdout.buffer.write({payload!r})"],
+            consumer,
+            **options,
+        )
+
+    monkeypatch.setattr(qc, "run_process_incremental", emit)
+    if fault is None:
+        assert (
+            qc._inspect_metadata(Path("owned.nut"), "ffprobe", job, Event())
+            == _PROBE_COLLECTIONS
+        )
+        used = {
+            entry.dimension: entry.used for entry in job.tracker.snapshot().counters
+        }
+        assert used[D.EVIDENCE_BYTES] == prior_bytes + len(payload)
+        assert used[D.EVIDENCE_RECORD_COUNT] == 3
+    else:
+        with pytest.raises(
+            (ResourceLimitExceededError, process.MediaToolError)
+        ) as failure:
+            qc._inspect_metadata(Path("owned.nut"), "ffprobe", job, Event())
+        error = failure.value
+        if fault is D.EVIDENCE_BYTES:
+            assert error.category is process.MediaToolErrorCategory.OUTPUT_LIMIT
+            error = error.__cause__
+        assert isinstance(error, ResourceLimitExceededError)
+        assert error.dimension is fault
 
 
 @pytest.mark.parametrize("ffmpeg", [False, True])
@@ -451,7 +606,7 @@ def test_t8_15_20_qc_reconciles_independent_observations(
         "channels": 1,
         "time_base": "1/48000",
     }
-    report = {"streams": [v, a], "format": {}, "chapters": []}
+    report = {"streams": [v, a], "format": {}, "chapters": [], "programs": []}
     monkeypatch.setattr(qc, "_inspect_metadata", lambda *args: report)
     offset = int(fault == "audio-offset")
     packet_audio = (Fraction(offset, 48000), endpoint + Fraction(offset, 48000))

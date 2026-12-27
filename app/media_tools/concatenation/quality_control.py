@@ -108,6 +108,7 @@ def _inspect_metadata(
             "-show_format",
             "-show_streams",
             "-show_chapters",
+            "-show_programs",
             "-show_entries",
             (
                 "format=format_name,nb_streams:format_tags:stream=index,codec_type,codec_name,width,height,"
@@ -127,13 +128,21 @@ def _inspect_metadata(
         report = json.loads(raw, object_pairs_hook=_unique_fields)
     except ValueError, RecursionError:
         raise ValidationError("Malformed output metadata evidence") from None
-    if not isinstance(report, dict) or set(report) != {"streams", "format", "chapters"}:
+    if not isinstance(report, dict) or set(report) != {
+        "streams",
+        "format",
+        "chapters",
+        "programs",
+    }:
         raise ValidationError("Incomplete output metadata collections")
     streams, fmt, chapters = (report[k] for k in ("streams", "format", "chapters"))
+    programs = report["programs"]
     if (
         not isinstance(streams, list)
         or not all(isinstance(v, dict) for v in streams)
         or not isinstance(chapters, list)
+        or not isinstance(programs, list)
+        or programs
         or not isinstance(fmt, dict)
         or fmt.get("format_name") != "nut"
         or type(fmt.get("nb_streams")) is not int

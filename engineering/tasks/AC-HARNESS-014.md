@@ -350,3 +350,19 @@ T8-40 failed, in the test's occurrence-tracing wrapper. The bounded fix
 preserves all assertions and leaves production code intact. Local acceptance
 awaits a native T8-40 rerun. Actual POSIX link behavior remains a hosted
 verification item.
+
+## T8-D08 metadata compatibility
+
+The output inspection explicitly requests FFprobe program metadata and
+requires exactly four top-level entries: streams, format, chapters and
+programs. Programs must be an empty JSON list. The same parser and resource
+limits apply on all platforms. Existing stream, container, tag, chapter and
+identity validation still applies.
+
+In the accepted diagnostic evidence, the implicit query returned three
+collections on Windows FFprobe 9.1 and four on Ubuntu FFprobe 6.1.1-3ubuntu5.
+Explicitly requesting programs gave both builds the same four-collection
+representation. This correction addresses the observed metadata rejection.
+The four native Task 8 QC flows need current-revision results. Corrected
+Windows and Ubuntu hosted CI, including the downstream Ubuntu media cases,
+genuine POSIX link publication, races and cleanup, remain pending.

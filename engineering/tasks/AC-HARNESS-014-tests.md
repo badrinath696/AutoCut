@@ -559,3 +559,59 @@ cases. The only affected native case to rerun is
 `tests/test_media_concat_quality_control_ffmpeg.py::test_native_qc_publication[T8-40]`.
 The original partial executable test-first chronology remains as recorded
 above.
+
+## T8-D08 frozen expectations
+
+The following expectations and executable assertions were prepared before
+editing the production inspector.
+
+| Case | Expected result |
+|---|---|
+| D08-01 | The command explicitly requests programs and preserves the existing probe arguments and requested fields. |
+| D08-02 | A valid report with exactly streams, format, chapters and an empty programs list is accepted. |
+| D08-03 | A three-collection report missing programs is rejected. |
+| D08-04 | JSON null programs is rejected. |
+| D08-05 | Object, empty string, zero and false programs are rejected, including these false-valued non-list types. |
+| D08-06 | A non-empty programs list with a program metadata object is rejected. |
+| D08-07 | An extra top-level collection is rejected even with all four required collections present. |
+| D08-08 | A duplicate programs key or nested stream index is rejected as malformed metadata. |
+| D08-09 | Missing or malformed streams, format or chapters still reject with an otherwise correct programs collection. |
+| D08-10 | Existing chapter, tag, identity, compatibility and malformed-evidence rejection cases still apply. |
+| D08-11 | The same tracker and original evidence deadline drive the read; an expired job cannot spawn. The empty programs list contributes bytes and zero program records. |
+| D08-12 | A finite child emits the complete payload. Exact cumulative byte, record-size and record-count caps pass; a deficit of one unit fails in each corresponding dimension. |
+
+The pre-fix focused run produced four failures and four passes. It reproduced
+the missing command option, erroneous acceptance without programs, rejection
+of the correct four-collection report, and rejection before the intended
+record-count budget check.
+
+The owner-provided hosted baseline is run 52147992094. Its Windows job
+161252057353 passed 1,186 tests on FFmpeg/FFprobe 9.1. Ubuntu job
+161252057629 passed 1,144, failed 17 at metadata collection validation, and
+skipped 25 Windows-only cases on FFmpeg/FFprobe 6.1.1-3ubuntu5. Those
+results and the earlier native runs are historical. The D08 revision still
+requires native and hosted verification.
+
+Strict sandbox collection of the native QC module selected exactly
+`test_native_qc_publication[T8-40]`,
+`test_native_qc_publication[INT-T8-01]`,
+`test_native_qc_publication[INT-T8-02]` and
+`test_native_qc_publication[T8-42]`. Each invokes production QC before
+its publication or cleanup outcome. Earlier native tests for staging,
+preflight, rendering and filesystem safety do not call the output
+inspector. The four selected cases were collected only in the sandbox.
+
+The consolidated Windows sandbox command below used Python 3.14.3,
+pytest 9.2.0 and FFmpeg/FFprobe 9.1, with both strict capability flags set
+and restored afterwards. It passed 125 tests in 162.63 s, with four native
+cases deselected and zero skips. It exercised the four-collection query
+through the actual installed FFprobe in the existing real-media workflow.
+
+```powershell
+.\.venv-uv\Scripts\python.exe -B -m pytest -ra -p no:cacheprovider tests/test_media_concat_quality_control.py tests/test_media_concat_quality_control_ffmpeg.py tests/test_media_concat_service.py -k 'not native' --tb=short
+```
+
+Targeted Ruff and Git whitespace checks passed. Targeted mypy reported
+the same eight pre-existing diagnostics in evidence.py and discovery.py.
+All 50 original cases and the partial original executable test-first
+chronology are preserved. The D08 assertions preceded the production edit.
